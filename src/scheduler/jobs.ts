@@ -48,6 +48,8 @@ export function startScheduler(deps: SchedulerDependencies): {
           const targets = listSubscribedChats(db, 'btc');
           if (targets.length === 0) return;
 
+          console.log(`[scheduler:btc] Running for ${targets.length} chat(s)`);
+          let sentCount = 0;
           try {
             const analysis = await generateBtcAnalysis(
               ai,
@@ -57,10 +59,12 @@ export function startScheduler(deps: SchedulerDependencies): {
             for (const chatId of targets) {
               try {
                 await sendAndRecord(chatId, analysis);
+                sentCount += 1;
               } catch (err) {
                 console.error(`[scheduler:btc] Failed sending to ${chatId}:`, err);
               }
             }
+            console.log(`[scheduler:btc] Finished sent=${sentCount}/${targets.length}`);
           } catch (err) {
             console.error('[scheduler:btc] Failed generating analysis:', err);
           }
@@ -80,6 +84,8 @@ export function startScheduler(deps: SchedulerDependencies): {
           if (targets.length === 0) return;
           const today = getTodayDate(config.timezone);
 
+          console.log(`[scheduler:finance] Running daily report (${today}) for ${targets.length} chat(s)`);
+          let sentCount = 0;
           for (const chatId of targets) {
             try {
               const report = await buildDailyReport(
@@ -90,10 +96,12 @@ export function startScheduler(deps: SchedulerDependencies): {
                 config.geminiModel
               );
               await sendAndRecord(chatId, report);
+              sentCount += 1;
             } catch (err) {
               console.error(`[scheduler:finance] Failed sending to ${chatId}:`, err);
             }
           }
+          console.log(`[scheduler:finance] Finished sent=${sentCount}/${targets.length}`);
         })();
       },
       cronOpts
@@ -113,6 +121,8 @@ export function startScheduler(deps: SchedulerDependencies): {
           if (targets.length === 0) return;
           const today = getTodayDate(config.timezone);
 
+          console.log(`[scheduler:bills] Checking reminders (${today}) for ${targets.length} chat(s)`);
+          let sentCount = 0;
           for (const chatId of targets) {
             try {
               const dueBills = getDueRemindersForChat(db, chatId, today);
@@ -126,10 +136,12 @@ export function startScheduler(deps: SchedulerDependencies): {
                 dueBills.map((b) => b.id),
                 today
               );
+              sentCount += 1;
             } catch (err) {
               console.error(`[scheduler:bills] Failed sending to ${chatId}:`, err);
             }
           }
+          console.log(`[scheduler:bills] Finished sent=${sentCount}/${targets.length}`);
         })();
       },
       cronOpts

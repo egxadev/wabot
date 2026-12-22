@@ -30,6 +30,13 @@ export interface ShouldProcessResult {
   shouldProcess: boolean;
   isGroup: boolean;
   cleanedText: string;
+  reason: string;
+}
+
+function previewText(text: string, maxLen = 80): string {
+  const collapsed = text.replace(/\s+/g, ' ').trim();
+  if (collapsed.length <= maxLen) return collapsed;
+  return `${collapsed.slice(0, maxLen)}...`;
 }
 
 export function shouldProcessMessage(
@@ -41,23 +48,29 @@ export function shouldProcessMessage(
   const rawBody = (payload.body ?? '').trim();
 
   if (payload.is_from_me === true) {
-    return { shouldProcess: false, isGroup, cleanedText: '' };
+    return { shouldProcess: false, isGroup, cleanedText: '', reason: 'is_from_me' };
   }
-  if (!chatId || chatId === 'status@broadcast' || !rawBody) {
-    return { shouldProcess: false, isGroup, cleanedText: '' };
+  if (!chatId) {
+    return { shouldProcess: false, isGroup, cleanedText: '', reason: 'missing_chat_id' };
+  }
+  if (chatId === 'status@broadcast') {
+    return { shouldProcess: false, isGroup, cleanedText: '', reason: 'status_broadcast' };
+  }
+  if (!rawBody) {
+    return { shouldProcess: false, isGroup, cleanedText: '', reason: 'empty_body' };
   }
   if (opts.allowedChats.length > 0 && !opts.allowedChats.includes(chatId)) {
-    return { shouldProcess: false, isGroup, cleanedText: '' };
+    return { shouldProcess: false, isGroup, cleanedText: '', reason: 'not_in_allowed_chats' };
   }
 
   // Personal chat responds to all messages
   if (!isGroup) {
-    return { shouldProcess: true, isGroup: false, cleanedText: rawBody };
+    return { shouldProcess: true, isGroup: false, cleanedText: rawBody, reason: 'personal_chat' };
   }
 
   // Group chat: command or prefix trigger
   if (rawBody.startsWith('/')) {
-    return { shouldProcess: true, isGroup: true, cleanedText: rawBody };
+    return { shouldProcess: true, isGroup: true, cleanedText: rawBody, reason: 'group_command' };
   }
 
   const prefix = opts.botPrefix.trim();
@@ -70,6 +83,7 @@ export function shouldProcessMessage(
         shouldProcess: true,
         isGroup: true,
         cleanedText: stripped || 'Halo, ada yang bisa dibantu?',
+        reason: 'group_prefix',
       };
     }
   }
@@ -100,6 +114,7 @@ export function shouldProcessMessage(
       shouldProcess: true,
       isGroup: true,
       cleanedText: cleaned || 'Halo, ada yang bisa dibantu?',
+      reason: 'group_mention',
     };
   }
 
@@ -108,10 +123,15 @@ export function shouldProcessMessage(
     isTargetJid(payload.replied_to_sender) ||
     opts.isBotReplyTarget(payload.replied_to_id)
   ) {
-    return { shouldProcess: true, isGroup: true, cleanedText: rawBody };
+    return {
+      shouldProcess: true,
+      isGroup: true,
+      cleanedText: rawBody,
+      reason: 'group_reply_to_bot',
+    };
   }
 
-  return { shouldProcess: false, isGroup: true, cleanedText: '' };
+  return { shouldProcess: false, isGroup: true, cleanedText: '', reason: 'group_no_trigger' };
 }
 
 export interface WebhookDependencies {
@@ -137,8 +157,10 @@ async function processIncomingMessage(
     extractPhoneFromJid(senderJid) ||
     'User';
 
+  const startedAt = Date.now();
   await gowa.sendChatPresence(chatId, 'start');
   try {
+    let via: 'command' | 'gemini' = 'command';
     let replyText = await handleCommand({
       db,
       ai,
@@ -152,6 +174,8 @@ async function processIncomingMessage(
     });
 
     if (replyText === null) {
+      via = 'gemini';
+      console.log(`[webhook] Handling id=${payload.id} chat=${chatId} via=${via}`);
       replyText = await assistant.reply({
         chatId,
         isGroup,
@@ -160,6 +184,8 @@ async function processIncomingMessage(
         userText: cleanedText,
         quotedBody: payload.quoted_body,
       });
+    } else {
+      console.log(`[webhook] Handling id=${payload.id} chat=${chatId} via=${via}`);
     }
 
     saveMessage(db, {
@@ -183,6 +209,10 @@ async function processIncomingMessage(
       sender_name: 'Assistant',
       content: replyText,
     });
+
+    console.log(
+      `[webhook] Replied id=${payload.id} chat=${chatId} via=${via} sentId=${sent.messageId ?? '-'} durationMs=${Date.now() - startedAt}`
+    );
   } catch (err) {
     console.error(`[webhook] Failed processing message ${payload.id}:`, err);
     try {
@@ -224,6 +254,7 @@ export function registerWebhookRoutes(app: Hono, deps: WebhookDependencies): voi
     if (config.wapiWebhookSecret) {
       const signature = c.req.header('X-Hub-Signature-256');
       if (!verifyWebhookSignature(rawBody, signature, config.wapiWebhookSecret)) {
+        console.warn(`[webhook] 401 invalid signature (headerPresent=${Boolean(signature)})`);
         return c.json({ ok: false, error: 'Invalid signature' }, 401);
       }
     }
@@ -232,15 +263,20 @@ export function registerWebhookRoutes(app: Hono, deps: WebhookDependencies): voi
     try {
       event = JSON.parse(rawBody) as GowaWebhookEvent;
     } catch {
+      console.warn('[webhook] 400 invalid JSON body');
       return c.json({ ok: false, error: 'Invalid JSON' }, 400);
     }
 
     if (event.event !== 'message' || !event.payload) {
+      console.log(
+        `[webhook] Ignored event=${String(event.event ?? 'unknown')} hasPayload=${Boolean(event.payload)} keys=${Object.keys(event).join(',')}`
+      );
       return c.json({ ok: true, ignored: true });
     }
 
     const payload = event.payload;
     if (payload.id && isWebhookProcessed(db, payload.id)) {
+      console.log(`[webhook] Ignored duplicate id=${payload.id}`);
       return c.json({ ok: true, duplicate: true });
     }
 
@@ -251,6 +287,10 @@ export function registerWebhookRoutes(app: Hono, deps: WebhookDependencies): voi
       allowedChats: config.allowedChats,
       isBotReplyTarget: (repliedToId) => isBotMessageId(db, repliedToId),
     });
+
+    console.log(
+      `[webhook] Incoming id=${payload.id ?? '-'} chat=${payload.chat_id ?? '-'} from=${payload.from ?? '-'} isFromMe=${Boolean(payload.is_from_me)} isGroup=${decision.isGroup} process=${decision.shouldProcess} reason=${decision.reason} body="${previewText(payload.body ?? '')}"`
+    );
 
     if (payload.id) {
       markWebhookProcessed(db, payload.id);

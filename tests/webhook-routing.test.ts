@@ -28,27 +28,32 @@ describe('shouldProcessMessage', () => {
       shouldProcess: true,
       isGroup: false,
       cleanedText: 'beli kopi 25rb',
+      reason: 'personal_chat',
     });
   });
 
   it('ignores messages sent by the bot itself', () => {
     const res = shouldProcessMessage(makePayload({ is_from_me: true }), baseOpts);
     expect(res.shouldProcess).toBe(false);
+    expect(res.reason).toBe('is_from_me');
   });
 
   it('ignores status broadcasts and empty bodies', () => {
-    expect(
-      shouldProcessMessage(makePayload({ chat_id: 'status@broadcast' }), baseOpts)
-        .shouldProcess
-    ).toBe(false);
-    expect(shouldProcessMessage(makePayload({ body: '   ' }), baseOpts).shouldProcess).toBe(
-      false
-    );
+    const statusRes = shouldProcessMessage(makePayload({ chat_id: 'status@broadcast' }), baseOpts);
+    expect(statusRes.shouldProcess).toBe(false);
+    expect(statusRes.reason).toBe('status_broadcast');
+
+    const emptyRes = shouldProcessMessage(makePayload({ body: '   ' }), baseOpts);
+    expect(emptyRes.shouldProcess).toBe(false);
+    expect(emptyRes.reason).toBe('empty_body');
   });
 
   it('respects ALLOWED_CHATS whitelist when configured', () => {
     const opts = { ...baseOpts, allowedChats: ['628555666777@s.whatsapp.net'] };
-    expect(shouldProcessMessage(makePayload({}), opts).shouldProcess).toBe(false);
+    const blocked = shouldProcessMessage(makePayload({}), opts);
+    expect(blocked.shouldProcess).toBe(false);
+    expect(blocked.reason).toBe('not_in_allowed_chats');
+
     expect(
       shouldProcessMessage(
         makePayload({ chat_id: '628555666777@s.whatsapp.net' }),
@@ -65,7 +70,12 @@ describe('shouldProcessMessage', () => {
       }),
       baseOpts
     );
-    expect(res).toEqual({ shouldProcess: false, isGroup: true, cleanedText: '' });
+    expect(res).toEqual({
+      shouldProcess: false,
+      isGroup: true,
+      cleanedText: '',
+      reason: 'group_no_trigger',
+    });
   });
 
   it('triggers in group on slash command', () => {
@@ -76,7 +86,12 @@ describe('shouldProcessMessage', () => {
       }),
       baseOpts
     );
-    expect(res).toEqual({ shouldProcess: true, isGroup: true, cleanedText: '/btc' });
+    expect(res).toEqual({
+      shouldProcess: true,
+      isGroup: true,
+      cleanedText: '/btc',
+      reason: 'group_command',
+    });
   });
 
   it('triggers in group on !ai prefix and strips it', () => {
@@ -91,6 +106,7 @@ describe('shouldProcessMessage', () => {
       shouldProcess: true,
       isGroup: true,
       cleanedText: 'catat keluar 20rb parkir',
+      reason: 'group_prefix',
     });
   });
 
@@ -107,6 +123,7 @@ describe('shouldProcessMessage', () => {
       shouldProcess: true,
       isGroup: true,
       cleanedText: 'gimana BTC hari ini?',
+      reason: 'group_mention',
     });
   });
 
@@ -120,6 +137,7 @@ describe('shouldProcessMessage', () => {
       baseOpts
     );
     expect(bySender.shouldProcess).toBe(true);
+    expect(bySender.reason).toBe('group_reply_to_bot');
 
     const byId = shouldProcessMessage(
       makePayload({
@@ -131,5 +149,6 @@ describe('shouldProcessMessage', () => {
       baseOpts
     );
     expect(byId.shouldProcess).toBe(true);
+    expect(byId.reason).toBe('group_reply_to_bot');
   });
 });
