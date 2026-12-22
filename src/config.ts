@@ -1,0 +1,63 @@
+import 'dotenv/config';
+import { z } from 'zod';
+
+const envSchema = z.object({
+  PORT: z.coerce.number().int().min(1).max(65535).default(3000),
+  TIMEZONE: z.string().min(1).default('Asia/Jakarta'),
+  DB_PATH: z.string().min(1).default('./data/assistant.db'),
+  WAPI_BASE_URL: z.string().url().transform((v) => v.replace(/\/+$/, '')),
+  WAPI_USERNAME: z.string().min(1),
+  WAPI_PASSWORD: z.string().min(1),
+  WAPI_DEVICE_ID: z.string().min(1),
+  WAPI_WEBHOOK_SECRET: z.string().default(''),
+  BOT_PHONE: z.string().default(''),
+  BOT_PREFIX: z.string().min(1).default('!ai'),
+  DEFAULT_CHAT_ID: z.string().default(''),
+  ALLOWED_CHATS: z.string().default(''),
+  GEMINI_API_KEY: z.string().min(1),
+  GEMINI_MODEL: z.string().min(1).default('gemini-2.5-flash'),
+  BILL_REMINDER_HOUR: z.coerce.number().int().min(0).max(23).default(9),
+});
+
+export interface AppConfig {
+  port: number;
+  timezone: string;
+  dbPath: string;
+  wapiBaseUrl: string;
+  wapiUsername: string;
+  wapiPassword: string;
+  wapiDeviceId: string;
+  wapiWebhookSecret: string;
+  botPhone: string;
+  botPrefix: string;
+  defaultChatId: string;
+  allowedChats: string[];
+  geminiApiKey: string;
+  geminiModel: string;
+  billReminderHour: number;
+}
+
+export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
+  const parsed = envSchema.parse(env);
+  const allowedChats = parsed.ALLOWED_CHATS.split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  return {
+    port: parsed.PORT,
+    timezone: parsed.TIMEZONE,
+    dbPath: parsed.DB_PATH,
+    wapiBaseUrl: parsed.WAPI_BASE_URL,
+    wapiUsername: parsed.WAPI_USERNAME,
+    wapiPassword: parsed.WAPI_PASSWORD,
+    wapiDeviceId: parsed.WAPI_DEVICE_ID,
+    wapiWebhookSecret: parsed.WAPI_WEBHOOK_SECRET.trim(),
+    botPhone: parsed.BOT_PHONE.replace(/\D/g, ''),
+    botPrefix: parsed.BOT_PREFIX.trim(),
+    defaultChatId: parsed.DEFAULT_CHAT_ID.trim(),
+    allowedChats,
+    geminiApiKey: parsed.GEMINI_API_KEY,
+    geminiModel: parsed.GEMINI_MODEL,
+    billReminderHour: parsed.BILL_REMINDER_HOUR,
+  };
+}

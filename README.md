@@ -1,0 +1,95 @@
+# WhatsApp AI Assistant (GOWA + Gemini)
+
+Asisten chatbot AI untuk WhatsApp berbasis **TypeScript / Node.js 22**, terintegrasi dengan [go-whatsapp-web-multidevice (GOWA)](https://github.com/aldinokemal/go-whatsapp-web-multidevice) dan **Google Gemini (`@google/genai`)**.
+
+## Fitur Utama
+
+- **Personal & Group Chat**
+  - Personal chat (`@s.whatsapp.net`): membalas semua pesan.
+  - Group chat (`@g.us`): hanya merespons saat di-`@mention`, di-reply (pesan bot), menggunakan command `/...`, atau prefix `!ai`.
+- **Analisa Market BTC tiap 3 jam** (otomatis + perintah `/btc` atau tanya natural).
+  - Mengambil data real-time dari Binance (fallback otomatis ke CoinGecko), menghitung EMA20/EMA50, RSI-14, Support/Resistance, lalu diringkas oleh Gemini.
+- **Pencatatan Pengeluaran & Pemasukan + Laporan Harian 23:00**
+  - Data terpisah per chat/grup (`chat_id`).
+  - Mendukung bahasa natural (misal: _"beli kopi 25rb"_, _"gajian 8jt"_) dan perintah cepat (`/catat`, `/rekap`).
+- **Pengingat Tagihan Pembayaran**
+  - Tagihan sekali bayar maupun berulang (`weekly`, `monthly`, `yearly`).
+  - Pengingat otomatis setiap hari mulai `BILL_REMINDER_HOUR` untuk tagihan H-N, H-1, hari H, atau terlambat.
+- **Langganan Fleksibel per Chat**
+  - Chat utama diset lewat `DEFAULT_CHAT_ID`, dan chat/grup lain bisa mengaktifkan/mematikan jadwal lewat `/subscribe` & `/unsubscribe`.
+
+## Instalasi & Menjalankan
+
+1. Install dependencies:
+   ```bash
+   pnpm install
+   ```
+   Jika pnpm memblokir build script untuk `better-sqlite3`, jalankan:
+   ```bash
+   pnpm approve-builds
+   ```
+
+2. Salin `.env.example` menjadi `.env` lalu isi kredensial:
+   ```bash
+   cp .env.example .env
+   ```
+   Variabel penting:
+   - `WAPI_BASE_URL`: URL publik instance GOWA Anda
+   - `WAPI_USERNAME` / `WAPI_PASSWORD`: kredensial Basic Auth GOWA
+   - `WAPI_DEVICE_ID`: nilai header `X-Device-Id`
+   - `WAPI_WEBHOOK_SECRET`: secret yang sama dengan `WHATSAPP_WEBHOOK_SECRET` di GOWA (untuk verifikasi HMAC `X-Hub-Signature-256`)
+   - `BOT_PHONE`: nomor bot tanpa `+` (opsional, membantu deteksi `@mention` di grup)
+   - `DEFAULT_CHAT_ID`: JID chat utama yang otomatis berlangganan semua jadwal
+   - `GEMINI_API_KEY`: API key Google Gemini
+
+3. Jalankan mode development:
+   ```bash
+   pnpm dev
+   ```
+   Atau build & jalankan produksi:
+   ```bash
+   pnpm build
+   pnpm start
+   ```
+
+## Konfigurasi Webhook di GOWA
+
+Arahkan webhook GOWA ke endpoint publik bot Anda (`https://<domain-anda>/webhook`):
+
+- `WHATSAPP_WEBHOOK=https://<domain-anda>/webhook`
+- `WHATSAPP_WEBHOOK_SECRET=<sama dengan WAPI_WEBHOOK_SECRET>`
+- `WHATSAPP_WEBHOOK_EVENTS=message`
+
+Saat testing lokal, Anda bisa mengekspos port `3000` dengan Cloudflare Tunnel (`cloudflared tunnel --url http://localhost:3000`) atau reverse proxy (Nginx/Caddy) di VPS.
+
+## Daftar Perintah
+
+| Perintah | Fungsi |
+| --- | --- |
+| `/help` | Tampilkan panduan penggunaan |
+| `/btc` | Analisa market BTC terbaru |
+| `/catat <masuk\|keluar> <nominal> <deskripsi>` | Catat transaksi (mendukung `25rb`, `50k`, `1.5jt`) |
+| `/rekap [hari\|minggu\|bulan]` | Laporan keuangan chat ini |
+| `/tagihan` | Daftar tagihan belum dibayar |
+| `/bayar <id>` | Tandai tagihan sudah dibayar |
+| `/subscribe <btc\|report\|tagihan\|all>` | Aktifkan jadwal otomatis untuk chat ini |
+| `/unsubscribe <btc\|report\|tagihan\|all>` | Nonaktifkan jadwal otomatis untuk chat ini |
+| `/status` | Lihat Chat ID dan status langganan |
+
+## Contoh Chat Natural
+
+- _"Tadi makan siang 35rb dan parkir 5rb"_
+- _"Dapat transfer proyek 2.5jt hari ini"_
+- _"Pengeluaran bulan ini sudah berapa?"_
+- _"Ingatkan bayar WiFi 350rb tiap tanggal 20"_
+- _"Sudah bayar tagihan WiFi"_
+- _"Gimana kondisi BTC sekarang?"_
+- _"Aktifkan laporan keuangan harian di grup ini"_
+
+## Script Pengujian
+
+```bash
+pnpm run typecheck
+pnpm test
+pnpm run build
+```
