@@ -1,4 +1,5 @@
 import type { AppDatabase } from './index.js';
+import { ensureChatSubscriptionRow } from './chats.js';
 import { advanceRecurrenceDate, daysBetween, type Recurrence } from '../utils/date.js';
 
 export type BillStatus = 'pending' | 'paid';
@@ -30,6 +31,7 @@ export interface AddBillInput {
 
 export function addBill(db: AppDatabase, input: AddBillInput): Bill {
   const now = new Date().toISOString();
+  ensureChatSubscriptionRow(db, input.chat_id);
   const result = db
     .prepare(
       `INSERT INTO bills

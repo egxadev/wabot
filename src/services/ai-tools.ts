@@ -1,0 +1,794 @@
+import type { FunctionDeclaration, GoogleGenAI } from '@google/genai';
+import type { AppDatabase } from '../db/index.js';
+import {
+  addTransaction,
+  deleteTransaction,
+  listTransactions,
+} from '../db/transactions.js';
+import { addBill, deleteBill, listBills, markBillPaid } from '../db/bills.js';
+import { deleteMemory, listMemories, setMemory } from '../db/memories.js';
+import { addReminder, deleteReminder, listReminders } from '../db/reminders.js';
+import {
+  addPriceAlert,
+  deletePriceAlert,
+  listPriceAlerts,
+  type AlertDirection,
+} from '../db/price-alerts.js';
+import { setSubscription, type SubscriptionFeature } from '../db/chats.js';
+import {
+  formatUtcIsoToLocal,
+  getCurrentDateTimeString,
+  getTodayDate,
+  localDateTimeToUtcIso,
+  resolvePeriodRange,
+  type Recurrence,
+  type ReminderRecurrence,
+} from '../utils/date.js';
+import { exportFinanceCsv, formatFinanceReport } from './finance.js';
+import { fetchBtcMarketSnapshot } from './btc.js';
+import { searchWebWithGemini } from './search.js';
+import { summarizeGroupChat } from './group-summary.js';
+import { sendBtcChart, sendFinanceChart } from './charts.js';
+import type { GowaClient } from '../whatsapp/client.js';
+import type { AssistantContext } from './ai.js';
+
+export const TOOL_DECLARATIONS: FunctionDeclaration[] = [
+  {
+    name: 'record_transaction',
+    description:
+      'Catat transaksi pemasukan atau pengeluaran untuk chat ini. Gunakan ketika user menyebutkan pengeluaran, pembelian, pembayaran, gaji, atau pemasukan.',
+    parametersJsonSchema: {
+      type: 'object',
+      properties: {
+        type: {
+          type: 'string',
+          enum: ['income', 'expense'],
+          description: 'income untuk pemasukan, expense untuk pengeluaran.',
+        },
+        amount: {
+          type: 'number',
+          description: 'Nominal uang dalam Rupiah (angka positif penuh, misal 50000 untuk 50rb).',
+        },
+        category: {
+          type: 'string',
+          description:
+            'Kategori singkat, misal: Makanan, Transport, Tagihan, Belanja, Hiburan, Gaji, Bonus, Investasi, Lainnya.',
+        },
+        description: {
+          type: 'string',
+          description: 'Deskripsi singkat transaksi.',
+        },
+        occurred_date: {
+          type: 'string',
+          description: 'Tanggal transaksi format YYYY-MM-DD. Kosongkan untuk hari ini.',
+        },
+      },
+      required: ['type', 'amount', 'category', 'description'],
+    },
+  },
+  {
+    name: 'get_finance_summary',
+    description: 'Ambil ringkasan/laporan keuangan untuk chat ini pada periode tertentu.',
+    parametersJsonSchema: {
+      type: 'object',
+      properties: {
+        period: {
+          type: 'string',
+          enum: ['today', 'week', 'month'],
+          description: 'Periode ringkasan: today (hari ini), week (7 hari terakhir), month (bulan ini).',
+        },
+        start_date: {
+          type: 'string',
+          description: 'Opsional tanggal mulai YYYY-MM-DD (menggantikan period jika diisi bersama end_date).',
+        },
+        end_date: {
+          type: 'string',
+          description: 'Opsional tanggal akhir YYYY-MM-DD.',
+        },
+      },
+      required: ['period'],
+    },
+  },
+  {
+    name: 'list_transactions',
+    description: 'Tampilkan daftar transaksi terbaru untuk chat ini.',
+    parametersJsonSchema: {
+      type: 'object',
+      properties: {
+        period: {
+          type: 'string',
+          enum: ['today', 'week', 'month', 'all'],
+        },
+        limit: {
+          type: 'number',
+          description: 'Jumlah maksimal transaksi (default 15).',
+        },
+      },
+    },
+  },
+  {
+    name: 'delete_transaction',
+    description: 'Hapus transaksi berdasarkan ID numeriknya.',
+    parametersJsonSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'number', description: 'ID transaksi.' },
+      },
+      required: ['id'],
+    },
+  },
+  {
+    name: 'add_bill',
+    description: 'Tambah pengingat tagihan pembayaran baru untuk chat ini.',
+    parametersJsonSchema: {
+      type: 'object',
+      properties: {
+        name: { type: 'string', description: 'Nama tagihan, misal: Listrik PLN, WiFi IndiHome.' },
+        amount: { type: 'number', description: 'Nominal tagihan dalam Rupiah (opsional).' },
+        due_date: { type: 'string', description: 'Tanggal jatuh tempo YYYY-MM-DD.' },
+        recurrence: {
+          type: 'string',
+          enum: ['none', 'weekly', 'monthly', 'yearly'],
+          description: 'Pengulangan tagihan. Default none.',
+        },
+        remind_days_before: {
+          type: 'number',
+          description: 'Berapa hari sebelum jatuh tempo mulai diingatkan. Default 3.',
+        },
+        notes: { type: 'string', description: 'Catatan tambahan (opsional).' },
+      },
+      required: ['name', 'due_date'],
+    },
+  },
+  {
+    name: 'list_bills',
+    description: 'Lihat daftar tagihan pembayaran untuk chat ini.',
+    parametersJsonSchema: {
+      type: 'object',
+      properties: {
+        status: {
+          type: 'string',
+          enum: ['pending', 'paid', 'all'],
+          description: 'Filter status tagihan. Default pending.',
+        },
+      },
+    },
+  },
+  {
+    name: 'mark_bill_paid',
+    description:
+      'Tandai tagihan sebagai sudah dibayar. Jika tagihan berulang, jatuh tempo akan maju otomatis. Opsional mencatat sebagai pengeluaran.',
+    parametersJsonSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'number', description: 'ID tagihan.' },
+        log_as_expense: {
+          type: 'boolean',
+          description: 'True jika ingin sekaligus mencatat nominal tagihan sebagai pengeluaran hari ini.',
+        },
+      },
+      required: ['id'],
+    },
+  },
+  {
+    name: 'delete_bill',
+    description: 'Hapus tagihan pembayaran berdasarkan ID.',
+    parametersJsonSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'number', description: 'ID tagihan.' },
+      },
+      required: ['id'],
+    },
+  },
+  {
+    name: 'get_btc_analysis',
+    description: 'Ambil data harga real-time dan analisa teknikal Bitcoin (BTC) terbaru.',
+    parametersJsonSchema: {
+      type: 'object',
+      properties: {},
+    },
+  },
+  {
+    name: 'export_transactions_csv',
+    description:
+      'Export catatan transaksi keuangan chat ini ke file CSV dan kirim langsung ke WhatsApp. Gunakan saat user minta export CSV, Excel, atau file laporan keuangan.',
+    parametersJsonSchema: {
+      type: 'object',
+      properties: {
+        period: {
+          type: 'string',
+          enum: ['today', 'week', 'month', 'all'],
+          description: 'Periode export: today, week, month, atau all. Default month.',
+        },
+        start_date: {
+          type: 'string',
+          description: 'Opsional tanggal mulai YYYY-MM-DD (dipakai bersama end_date).',
+        },
+        end_date: {
+          type: 'string',
+          description: 'Opsional tanggal akhir YYYY-MM-DD.',
+        },
+      },
+      required: ['period'],
+    },
+  },
+  {
+    name: 'remember_fact',
+    description:
+      'Simpan memori jangka panjang / preferensi / budget bulanan / profil untuk chat ini agar selalu diingat di percakapan & laporan berikutnya.',
+    parametersJsonSchema: {
+      type: 'object',
+      properties: {
+        key: {
+          type: 'string',
+          description:
+            'Kunci singkat snake_case, misal: budget_makan_bulanan, budget_bulanan, tanggal_gajian, gaya_trading, nama_panggilan.',
+        },
+        value: {
+          type: 'string',
+          description: 'Nilai fakta/preferensi yang ingin diingat.',
+        },
+      },
+      required: ['key', 'value'],
+    },
+  },
+  {
+    name: 'list_memories',
+    description: 'Lihat semua memori jangka panjang & preferensi yang tersimpan di chat ini.',
+    parametersJsonSchema: {
+      type: 'object',
+      properties: {},
+    },
+  },
+  {
+    name: 'forget_fact',
+    description: 'Hapus memori jangka panjang berdasarkan key.',
+    parametersJsonSchema: {
+      type: 'object',
+      properties: {
+        key: { type: 'string', description: 'Key memori yang ingin dihapus.' },
+      },
+      required: ['key'],
+    },
+  },
+  {
+    name: 'create_reminder',
+    description:
+      'Buat pengingat dinamis untuk chat ini (sekali atau berulang). Gunakan delay_minutes untuk waktu relatif seperti "30 menit lagi", atau remind_at_local untuk jadwal spesifik.',
+    parametersJsonSchema: {
+      type: 'object',
+      properties: {
+        message: { type: 'string', description: 'Isi pesan pengingat.' },
+        delay_minutes: {
+          type: 'number',
+          description: 'Jumlah menit dari sekarang (misal 30 untuk "30 menit lagi", 120 untuk "2 jam lagi").',
+        },
+        remind_at_local: {
+          type: 'string',
+          description: 'Waktu lokal format "YYYY-MM-DD HH:mm" (24 jam) sesuai timezone bot.',
+        },
+        recurrence: {
+          type: 'string',
+          enum: ['none', 'daily', 'weekly', 'monthly'],
+          description: 'Pengulangan pengingat. Default none.',
+        },
+      },
+      required: ['message'],
+    },
+  },
+  {
+    name: 'list_reminders',
+    description: 'Lihat daftar pengingat dinamis untuk chat ini.',
+    parametersJsonSchema: {
+      type: 'object',
+      properties: {
+        status: {
+          type: 'string',
+          enum: ['pending', 'done', 'all'],
+          description: 'Default pending.',
+        },
+      },
+    },
+  },
+  {
+    name: 'delete_reminder',
+    description: 'Hapus pengingat dinamis berdasarkan ID.',
+    parametersJsonSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'number', description: 'ID pengingat.' },
+      },
+      required: ['id'],
+    },
+  },
+  {
+    name: 'create_price_alert',
+    description:
+      'Buat price alert crypto (BTC, ETH, SOL, dll dalam USD/USDT). Bot akan mengabari otomatis saat harga mencapai target.',
+    parametersJsonSchema: {
+      type: 'object',
+      properties: {
+        symbol: {
+          type: 'string',
+          description: 'Simbol crypto, misal: BTC, ETH, SOL, BNB, XRP, DOGE.',
+        },
+        direction: {
+          type: 'string',
+          enum: ['above', 'below'],
+          description: 'above jika ingin dikabari saat harga naik >= target, below jika turun <= target.',
+        },
+        target_price: {
+          type: 'number',
+          description: 'Target harga dalam USD (USDT).',
+        },
+      },
+      required: ['symbol', 'direction', 'target_price'],
+    },
+  },
+  {
+    name: 'list_price_alerts',
+    description: 'Lihat daftar price alert crypto untuk chat ini.',
+    parametersJsonSchema: {
+      type: 'object',
+      properties: {
+        status: {
+          type: 'string',
+          enum: ['active', 'triggered', 'all'],
+          description: 'Default active.',
+        },
+      },
+    },
+  },
+  {
+    name: 'delete_price_alert',
+    description: 'Hapus price alert crypto berdasarkan ID.',
+    parametersJsonSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'number', description: 'ID price alert.' },
+      },
+      required: ['id'],
+    },
+  },
+  {
+    name: 'web_search',
+    description:
+      'Cari informasi terbaru secara real-time di internet menggunakan Google Search. Gunakan untuk berita terkini, alasan pergerakan market/BTC hari ini, jadwal FOMC, kurs terbaru, cuaca, atau fakta terbaru.',
+    parametersJsonSchema: {
+      type: 'object',
+      properties: {
+        query: {
+          type: 'string',
+          description: 'Kata kunci atau pertanyaan pencarian.',
+        },
+      },
+      required: ['query'],
+    },
+  },
+  {
+    name: 'summarize_group_chat',
+    description:
+      'Rangkum obrolan grup WhatsApp dalam beberapa jam terakhir (hanya untuk grup). Gunakan saat user bertanya grup bahas apa atau minta rangkuman chat grup.',
+    parametersJsonSchema: {
+      type: 'object',
+      properties: {
+        hours: {
+          type: 'number',
+          description: 'Rentang jam terakhir yang ingin dirangkum (1 sampai 168, default 24).',
+        },
+      },
+    },
+  },
+  {
+    name: 'send_btc_chart',
+    description:
+      'Generate dan kirim gambar grafik harga BTC/USDT + EMA20 langsung ke WhatsApp. Gunakan saat user minta chart/grafik BTC.',
+    parametersJsonSchema: {
+      type: 'object',
+      properties: {},
+    },
+  },
+  {
+    name: 'send_finance_chart',
+    description:
+      'Generate dan kirim gambar grafik pie/doughnut pengeluaran per kategori untuk chat ini langsung ke WhatsApp.',
+    parametersJsonSchema: {
+      type: 'object',
+      properties: {
+        period: {
+          type: 'string',
+          enum: ['today', 'week', 'month'],
+          description: 'Periode grafik pengeluaran: today, week, atau month (default month).',
+        },
+      },
+      required: ['period'],
+    },
+  },
+  {
+    name: 'update_subscription',
+    description:
+      'Aktifkan atau nonaktifkan jadwal otomatis (analisa BTC tiap 3 jam, laporan keuangan harian 23:00, pengingat tagihan) untuk chat ini.',
+    parametersJsonSchema: {
+      type: 'object',
+      properties: {
+        feature: {
+          type: 'string',
+          enum: ['btc', 'finance_report', 'bill_reminder', 'all'],
+        },
+        enabled: { type: 'boolean' },
+      },
+      required: ['feature', 'enabled'],
+    },
+  },
+];
+
+export interface ToolRuntimeDeps {
+  db: AppDatabase;
+  ai: GoogleGenAI;
+  gowa: GowaClient;
+  model: string;
+  timeZone: string;
+}
+
+export async function executeAssistantTool(
+  deps: ToolRuntimeDeps,
+  ctx: AssistantContext,
+  name: string,
+  args: Record<string, unknown>
+): Promise<Record<string, unknown>> {
+  const { db, ai, gowa, model, timeZone } = deps;
+  const today = getTodayDate(timeZone);
+
+  switch (name) {
+    case 'record_transaction': {
+      const type = args.type === 'income' ? 'income' : 'expense';
+      const amount = Number(args.amount);
+      if (!Number.isFinite(amount) || amount <= 0) {
+        return { error: 'Nominal harus lebih dari 0.' };
+      }
+      const tx = addTransaction(db, {
+        chat_id: ctx.chatId,
+        sender_jid: ctx.senderJid,
+        sender_name: ctx.senderName,
+        type,
+        amount,
+        category: String(args.category ?? 'Lainnya'),
+        description: String(args.description ?? 'Transaksi'),
+        occurred_date:
+          typeof args.occurred_date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(args.occurred_date)
+            ? args.occurred_date
+            : today,
+      });
+      return { success: true, transaction: tx };
+    }
+
+    case 'get_finance_summary': {
+      let startDate: string;
+      let endDate: string;
+      let label: string;
+      if (
+        typeof args.start_date === 'string' &&
+        typeof args.end_date === 'string' &&
+        /^\d{4}-\d{2}-\d{2}$/.test(args.start_date) &&
+        /^\d{4}-\d{2}-\d{2}$/.test(args.end_date)
+      ) {
+        startDate = args.start_date;
+        endDate = args.end_date;
+        label = 'Kustom';
+      } else {
+        const range = resolvePeriodRange(String(args.period ?? ''), today, 'today');
+        startDate = range.startDate ?? today;
+        endDate = range.endDate ?? today;
+        label = range.label;
+      }
+      const report = formatFinanceReport(db, ctx.chatId, label, startDate, endDate, true);
+      return { success: true, report };
+    }
+
+    case 'list_transactions': {
+      const limit = typeof args.limit === 'number' ? args.limit : 15;
+      const range = resolvePeriodRange(String(args.period ?? ''), today, 'all');
+      const transactions = listTransactions(db, ctx.chatId, {
+        startDate: range.startDate,
+        endDate: range.endDate,
+        limit,
+      });
+      return { success: true, transactions };
+    }
+
+    case 'delete_transaction': {
+      const id = Number(args.id);
+      const deleted = deleteTransaction(db, ctx.chatId, id);
+      return { success: deleted, id };
+    }
+
+    case 'add_bill': {
+      const dueDate = String(args.due_date ?? '');
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(dueDate)) {
+        return { error: 'Format due_date harus YYYY-MM-DD.' };
+      }
+      const recurrenceRaw = String(args.recurrence ?? 'none');
+      const recurrence: Recurrence =
+        recurrenceRaw === 'weekly' || recurrenceRaw === 'monthly' || recurrenceRaw === 'yearly'
+          ? recurrenceRaw
+          : 'none';
+      const bill = addBill(db, {
+        chat_id: ctx.chatId,
+        name: String(args.name ?? 'Tagihan'),
+        amount: typeof args.amount === 'number' && args.amount > 0 ? args.amount : null,
+        due_date: dueDate,
+        recurrence,
+        remind_days_before:
+          typeof args.remind_days_before === 'number'
+            ? Math.max(0, Math.floor(args.remind_days_before))
+            : 3,
+        notes: typeof args.notes === 'string' ? args.notes : null,
+      });
+      return { success: true, bill };
+    }
+
+    case 'list_bills': {
+      const status =
+        args.status === 'paid' || args.status === 'all' ? args.status : 'pending';
+      const bills = listBills(db, ctx.chatId, status);
+      return { success: true, bills };
+    }
+
+    case 'mark_bill_paid': {
+      const id = Number(args.id);
+      const res = markBillPaid(db, ctx.chatId, id);
+      if (!res) {
+        return { success: false, error: `Tagihan #${id} tidak ditemukan.` };
+      }
+      let loggedExpense = null;
+      if (args.log_as_expense && res.bill.amount !== null && res.bill.amount > 0) {
+        loggedExpense = addTransaction(db, {
+          chat_id: ctx.chatId,
+          sender_jid: ctx.senderJid,
+          sender_name: ctx.senderName,
+          type: 'expense',
+          amount: res.bill.amount,
+          category: 'Tagihan',
+          description: `Pembayaran tagihan: ${res.bill.name}`,
+          occurred_date: today,
+        });
+      }
+      return {
+        success: true,
+        bill: res.bill,
+        nextDueDate: res.nextDueDate,
+        loggedExpense,
+      };
+    }
+
+    case 'delete_bill': {
+      const id = Number(args.id);
+      const deleted = deleteBill(db, ctx.chatId, id);
+      return { success: deleted, id };
+    }
+
+    case 'get_btc_analysis': {
+      const snapshot = await fetchBtcMarketSnapshot();
+      return {
+        success: true,
+        fetchedAt: getCurrentDateTimeString(timeZone),
+        snapshot,
+      };
+    }
+
+    case 'export_transactions_csv': {
+      let startDate: string | undefined;
+      let endDate: string | undefined;
+      let periodLabel: string;
+      let fileSlug: string;
+
+      if (
+        typeof args.start_date === 'string' &&
+        typeof args.end_date === 'string' &&
+        /^\d{4}-\d{2}-\d{2}$/.test(args.start_date) &&
+        /^\d{4}-\d{2}-\d{2}$/.test(args.end_date)
+      ) {
+        startDate = args.start_date;
+        endDate = args.end_date;
+        periodLabel = `${startDate} s/d ${endDate}`;
+        fileSlug = `${startDate}_${endDate}`;
+      } else {
+        const range = resolvePeriodRange(String(args.period ?? ''), today, 'month');
+        startDate = range.startDate;
+        endDate = range.endDate;
+        periodLabel = range.label;
+        fileSlug = range.fileSlug;
+      }
+
+      const exported = await exportFinanceCsv(db, gowa, {
+        chatId: ctx.chatId,
+        periodLabel,
+        startDate,
+        endDate,
+        fileSlug,
+      });
+      if (exported.count === 0) {
+        return {
+          success: false,
+          message: `Belum ada transaksi pada periode ${periodLabel}.`,
+        };
+      }
+      return {
+        success: true,
+        count: exported.count,
+        filename: exported.filename,
+        totalIncome: exported.totalIncome,
+        totalExpense: exported.totalExpense,
+      };
+    }
+
+    case 'remember_fact': {
+      const mem = setMemory(db, ctx.chatId, String(args.key ?? ''), String(args.value ?? ''));
+      return { success: true, memory: mem };
+    }
+
+    case 'list_memories': {
+      const memories = listMemories(db, ctx.chatId, 30);
+      return { success: true, memories };
+    }
+
+    case 'forget_fact': {
+      const deleted = deleteMemory(db, ctx.chatId, String(args.key ?? ''));
+      return { success: deleted, key: String(args.key ?? '') };
+    }
+
+    case 'create_reminder': {
+      const message = String(args.message ?? '').trim();
+      if (!message) {
+        return { error: 'Pesan pengingat tidak boleh kosong.' };
+      }
+      let remindAtUtc: string;
+      if (
+        typeof args.delay_minutes === 'number' &&
+        Number.isFinite(args.delay_minutes) &&
+        args.delay_minutes > 0
+      ) {
+        remindAtUtc = new Date(Date.now() + args.delay_minutes * 60_000).toISOString();
+      } else if (typeof args.remind_at_local === 'string' && args.remind_at_local.trim()) {
+        remindAtUtc = localDateTimeToUtcIso(args.remind_at_local, timeZone);
+      } else {
+        return {
+          error: 'Harus menyertakan delay_minutes atau remind_at_local (YYYY-MM-DD HH:mm).',
+        };
+      }
+
+      const recRaw = String(args.recurrence ?? 'none');
+      const recurrence: ReminderRecurrence =
+        recRaw === 'daily' || recRaw === 'weekly' || recRaw === 'monthly' ? recRaw : 'none';
+
+      const reminder = addReminder(db, {
+        chat_id: ctx.chatId,
+        message,
+        remind_at: remindAtUtc,
+        recurrence,
+      });
+      return {
+        success: true,
+        reminder,
+        scheduledLocal: formatUtcIsoToLocal(reminder.remind_at, timeZone),
+      };
+    }
+
+    case 'list_reminders': {
+      const status =
+        args.status === 'done' || args.status === 'all' ? args.status : 'pending';
+      const reminders = listReminders(db, ctx.chatId, status).map((r) => ({
+        ...r,
+        scheduledLocal: formatUtcIsoToLocal(r.remind_at, timeZone),
+      }));
+      return { success: true, reminders };
+    }
+
+    case 'delete_reminder': {
+      const id = Number(args.id);
+      const deleted = deleteReminder(db, ctx.chatId, id);
+      return { success: deleted, id };
+    }
+
+    case 'create_price_alert': {
+      const direction: AlertDirection = args.direction === 'below' ? 'below' : 'above';
+      const alert = addPriceAlert(db, {
+        chat_id: ctx.chatId,
+        symbol: String(args.symbol ?? 'BTC'),
+        direction,
+        target_price: Number(args.target_price),
+      });
+      return { success: true, alert };
+    }
+
+    case 'list_price_alerts': {
+      const status =
+        args.status === 'triggered' || args.status === 'all' ? args.status : 'active';
+      const alerts = listPriceAlerts(db, ctx.chatId, status);
+      return { success: true, alerts };
+    }
+
+    case 'delete_price_alert': {
+      const id = Number(args.id);
+      const deleted = deletePriceAlert(db, ctx.chatId, id);
+      return { success: deleted, id };
+    }
+
+    case 'web_search': {
+      const result = await searchWebWithGemini(ai, model, String(args.query ?? ''), timeZone);
+      return {
+        success: true,
+        answer: result.answer,
+        sources: result.sources,
+      };
+    }
+
+    case 'summarize_group_chat': {
+      if (!ctx.isGroup) {
+        return {
+          success: false,
+          error: 'Fitur rangkuman obrolan grup hanya tersedia di dalam grup WhatsApp.',
+        };
+      }
+      const hours = typeof args.hours === 'number' ? args.hours : 24;
+      const summary = await summarizeGroupChat(db, ai, model, ctx.chatId, hours, timeZone);
+      return { success: true, summary };
+    }
+
+    case 'send_btc_chart': {
+      const res = await sendBtcChart(gowa, ctx.chatId, timeZone);
+      return {
+        success: true,
+        sent: true,
+        latestPrice: res.latestPrice,
+        changePct: res.changePct,
+      };
+    }
+
+    case 'send_finance_chart': {
+      const range = resolvePeriodRange(String(args.period ?? ''), today, 'month');
+      const res = await sendFinanceChart(db, gowa, {
+        chatId: ctx.chatId,
+        periodLabel: range.label,
+        startDate: range.startDate ?? today,
+        endDate: range.endDate ?? today,
+      });
+      if (!res.hasData) {
+        return {
+          success: false,
+          message: `Belum ada data pengeluaran pada periode ${range.label} untuk dibuat grafiknya.`,
+        };
+      }
+      return {
+        success: true,
+        sent: true,
+        totalExpense: res.totalExpense,
+        totalIncome: res.totalIncome,
+      };
+    }
+
+    case 'update_subscription': {
+      const featureRaw = String(args.feature ?? '');
+      const valid: Array<SubscriptionFeature | 'all'> = [
+        'btc',
+        'finance_report',
+        'bill_reminder',
+        'all',
+      ];
+      if (!valid.includes(featureRaw as SubscriptionFeature | 'all')) {
+        return { error: `Fitur tidak valid: ${featureRaw}` };
+      }
+      const sub = setSubscription(
+        db,
+        ctx.chatId,
+        featureRaw as SubscriptionFeature | 'all',
+        Boolean(args.enabled)
+      );
+      return { success: true, subscription: sub };
+    }
+
+    default:
+      return { error: `Unknown tool: ${name}` };
+  }
+}

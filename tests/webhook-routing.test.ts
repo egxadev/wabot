@@ -22,12 +22,28 @@ function makePayload(overrides: Partial<GowaMessagePayload>): GowaMessagePayload
 }
 
 describe('shouldProcessMessage', () => {
-  it('processes personal messages directly', () => {
+  it('processes personal messages directly and strips optional bot prefix', () => {
     const res = shouldProcessMessage(makePayload({ body: 'beli kopi 25rb' }), baseOpts);
     expect(res).toEqual({
       shouldProcess: true,
       isGroup: false,
       cleanedText: 'beli kopi 25rb',
+      reason: 'personal_chat',
+    });
+
+    const prefixed = shouldProcessMessage(makePayload({ body: '!ai halo' }), baseOpts);
+    expect(prefixed).toEqual({
+      shouldProcess: true,
+      isGroup: false,
+      cleanedText: 'halo',
+      reason: 'personal_chat',
+    });
+
+    const prefixedCmd = shouldProcessMessage(makePayload({ body: '!AI /btc' }), baseOpts);
+    expect(prefixedCmd).toEqual({
+      shouldProcess: true,
+      isGroup: false,
+      cleanedText: '/btc',
       reason: 'personal_chat',
     });
   });

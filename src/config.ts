@@ -3,7 +3,21 @@ import { z } from 'zod';
 
 const envSchema = z.object({
   PORT: z.coerce.number().int().min(1).max(65535).default(3000),
-  TIMEZONE: z.string().min(1).default('Asia/Jakarta'),
+  TIMEZONE: z
+    .string()
+    .min(1)
+    .default('Asia/Jakarta')
+    .refine(
+      (tz) => {
+        try {
+          new Intl.DateTimeFormat('en-US', { timeZone: tz });
+          return true;
+        } catch {
+          return false;
+        }
+      },
+      { message: 'TIMEZONE must be a valid IANA timezone (e.g. Asia/Jakarta)' }
+    ),
   DB_PATH: z.string().min(1).default('./data/assistant.db'),
   WAPI_BASE_URL: z.string().url().transform((v) => v.replace(/\/+$/, '')),
   WAPI_USERNAME: z.string().min(1),

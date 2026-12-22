@@ -4,7 +4,17 @@ import type { AppConfig } from '../config.js';
 import type { AppDatabase } from '../db/index.js';
 import { listSubscribedChats } from '../db/chats.js';
 import { markBillReminded } from '../db/bills.js';
-import { saveMessage } from '../db/messages.js';
+import {
+  completeOrAdvanceReminder,
+  computeNextReminderUtcIso,
+  getDueReminders,
+} from '../db/reminders.js';
+import {
+  listAllActivePriceAlerts,
+  markPriceAlertTriggered,
+} from '../db/price-alerts.js';
+import { pruneOldData, saveMessage } from '../db/messages.js';
+import { pruneOldGroupLogs } from '../db/group-logs.js';
 import type { GowaClient } from '../whatsapp/client.js';
 import { getCurrentHour, getTodayDate } from '../utils/date.js';
 import { generateBtcAnalysis } from '../services/btc.js';
@@ -13,6 +23,12 @@ import {
   formatBillReminderMessage,
   getDueRemindersForChat,
 } from '../services/bills.js';
+import {
+  fetchSpotPrices,
+  formatFiredReminder,
+  formatTriggeredPriceAlert,
+  isPriceAlertTriggered,
+} from '../services/alerts.js';
 
 export interface SchedulerDependencies {
   db: AppDatabase;
@@ -36,6 +52,7 @@ export function startScheduler(deps: SchedulerDependencies): {
       role: 'assistant',
       sender_name: 'Assistant',
       content: message,
+      is_broadcast: true,
     });
   };
 
@@ -143,6 +160,126 @@ export function startScheduler(deps: SchedulerDependencies): {
           }
           console.log(`[scheduler:bills] Finished sent=${sentCount}/${targets.length}`);
         })();
+      },
+      cronOpts
+    )
+  );
+
+  // 4. Dynamic user reminders (checked every minute; indexed SQLite lookup)
+  let reminderTickRunning = false;
+  tasks.push(
+    cron.schedule(
+      '* * * * *',
+      () => {
+        if (reminderTickRunning) return;
+        reminderTickRunning = true;
+        void (async () => {
+          try {
+            const nowUtcIso = new Date().toISOString();
+            const due = getDueReminders(db, nowUtcIso);
+            if (due.length === 0) return;
+
+            console.log(`[scheduler:reminders] Firing ${due.length} due reminder(s)`);
+            for (const reminder of due) {
+              try {
+                const nextRemindAt = computeNextReminderUtcIso(
+                  reminder,
+                  config.timezone,
+                  nowUtcIso
+                );
+                const message = formatFiredReminder(
+                  reminder,
+                  nextRemindAt,
+                  config.timezone
+                );
+                await sendAndRecord(reminder.chat_id, message);
+                completeOrAdvanceReminder(
+                  db,
+                  reminder,
+                  config.timezone,
+                  nowUtcIso
+                );
+              } catch (err) {
+                console.error(
+                  `[scheduler:reminders] Failed firing reminder #${reminder.id}:`,
+                  err
+                );
+              }
+            }
+          } finally {
+            reminderTickRunning = false;
+          }
+        })();
+      },
+      cronOpts
+    )
+  );
+
+  // 5. Crypto Price Alerts (checked every 5 minutes; zero network calls if no active alerts)
+  let alertTickRunning = false;
+  tasks.push(
+    cron.schedule(
+      '*/5 * * * *',
+      () => {
+        if (alertTickRunning) return;
+        alertTickRunning = true;
+        void (async () => {
+          try {
+            const activeAlerts = listAllActivePriceAlerts(db);
+            if (activeAlerts.length === 0) return;
+
+            const symbols = activeAlerts.map((a) => a.symbol);
+            const prices = await fetchSpotPrices(symbols);
+            if (prices.size === 0) return;
+
+            let triggeredCount = 0;
+            for (const alert of activeAlerts) {
+              const currentPrice = prices.get(alert.symbol);
+              if (currentPrice === undefined) continue;
+              if (!isPriceAlertTriggered(alert, currentPrice)) continue;
+
+              try {
+                const message = formatTriggeredPriceAlert(alert, currentPrice);
+                await sendAndRecord(alert.chat_id, message);
+                markPriceAlertTriggered(db, alert.id);
+                triggeredCount += 1;
+              } catch (err) {
+                console.error(
+                  `[scheduler:alerts] Failed sending alert #${alert.id}:`,
+                  err
+                );
+              }
+            }
+            if (triggeredCount > 0) {
+              console.log(
+                `[scheduler:alerts] Triggered ${triggeredCount}/${activeAlerts.length} alert(s)`
+              );
+            }
+          } catch (err) {
+            console.error('[scheduler:alerts] Price check failed:', err);
+          } finally {
+            alertTickRunning = false;
+          }
+        })();
+      },
+      cronOpts
+    )
+  );
+
+  // 6. Daily SQLite cleanup at 03:00
+  tasks.push(
+    cron.schedule(
+      '0 3 * * *',
+      () => {
+        try {
+          const res = pruneOldData(db);
+          const deletedGroupLogs = pruneOldGroupLogs(db);
+          console.log(
+            `[scheduler:cleanup] Pruned webhooks=${res.deletedWebhooks} messages=${res.deletedMessages} groupLogs=${deletedGroupLogs}`
+          );
+        } catch (err) {
+          console.error('[scheduler:cleanup] Failed pruning old data:', err);
+        }
       },
       cronOpts
     )

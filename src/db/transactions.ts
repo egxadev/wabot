@@ -147,6 +147,36 @@ export function getSummaryByDateRange(
   };
 }
 
+export function listTransactionsForExport(
+  db: AppDatabase,
+  chatId: string,
+  options: { startDate?: string; endDate?: string; limit?: number } = {}
+): Transaction[] {
+  const clauses: string[] = ['chat_id = ?'];
+  const params: Array<string | number> = [chatId];
+
+  if (options.startDate) {
+    clauses.push('occurred_date >= ?');
+    params.push(options.startDate);
+  }
+  if (options.endDate) {
+    clauses.push('occurred_date <= ?');
+    params.push(options.endDate);
+  }
+
+  const limit = Math.min(Math.max(options.limit ?? 5000, 1), 10000);
+  params.push(limit);
+
+  return db
+    .prepare(
+      `SELECT * FROM transactions
+       WHERE ${clauses.join(' AND ')}
+       ORDER BY occurred_date ASC, id ASC
+       LIMIT ?`
+    )
+    .all(...params) as Transaction[];
+}
+
 export function deleteTransaction(db: AppDatabase, chatId: string, id: number): boolean {
   const result = db
     .prepare(`DELETE FROM transactions WHERE id = ? AND chat_id = ?`)

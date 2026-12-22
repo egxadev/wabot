@@ -60,6 +60,16 @@ export function getSubscription(db: AppDatabase, chatId: string): ChatSubscripti
   };
 }
 
+export function ensureChatSubscriptionRow(db: AppDatabase, chatId: string): void {
+  if (!chatId) return;
+  const now = new Date().toISOString();
+  db.prepare(
+    `INSERT OR IGNORE INTO chat_subscriptions
+      (chat_id, btc_enabled, finance_report_enabled, bill_reminder_enabled, updated_at)
+     VALUES (?, 0, 0, 1, ?)`
+  ).run(chatId, now);
+}
+
 export function setSubscription(
   db: AppDatabase,
   chatId: string,
@@ -69,11 +79,7 @@ export function setSubscription(
   const now = new Date().toISOString();
   const val = enabled ? 1 : 0;
 
-  db.prepare(
-    `INSERT OR IGNORE INTO chat_subscriptions
-      (chat_id, btc_enabled, finance_report_enabled, bill_reminder_enabled, updated_at)
-     VALUES (?, 0, 0, 1, ?)`
-  ).run(chatId, now);
+  ensureChatSubscriptionRow(db, chatId);
 
   if (feature === 'all') {
     db.prepare(

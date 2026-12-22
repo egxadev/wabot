@@ -7,24 +7,43 @@ import {
 } from '../db/chats.js';
 import { addTransaction } from '../db/transactions.js';
 import { listBills, markBillPaid } from '../db/bills.js';
+import { deleteMemory, listMemories } from '../db/memories.js';
+import { deleteReminder, listReminders } from '../db/reminders.js';
 import {
-  addDays,
+  addPriceAlert,
+  deletePriceAlert,
+  listPriceAlerts,
+  type AlertDirection,
+} from '../db/price-alerts.js';
+import {
   formatIDR,
-  getMonthStart,
+  formatUSD,
   getTodayDate,
   parseIndonesianAmount,
+  resolvePeriodRange,
 } from '../utils/date.js';
 import { generateBtcAnalysis } from '../services/btc.js';
-import { formatFinanceReport } from '../services/finance.js';
+import { exportFinanceCsv, formatFinanceReport } from '../services/finance.js';
 import { formatBillsList } from '../services/bills.js';
+import {
+  formatMemoriesList,
+  formatPriceAlertsList,
+  formatRemindersList,
+} from '../services/alerts.js';
+import { formatWebSearchReply, searchWebWithGemini } from '../services/search.js';
+import { summarizeGroupChat } from '../services/group-summary.js';
+import { sendBtcChart, sendFinanceChart } from '../services/charts.js';
+import type { GowaClient } from '../whatsapp/client.js';
 
 export interface CommandContext {
   db: AppDatabase;
   ai: GoogleGenAI;
+  gowa: GowaClient;
   model: string;
   timeZone: string;
   billReminderHour: number;
   chatId: string;
+  isGroup: boolean;
   senderJid: string;
   senderName: string;
   text: string;
@@ -36,20 +55,30 @@ const HELP_TEXT = [
   '*Perintah Cepat:*',
   '• `/help` — Tampilkan panduan ini',
   '• `/btc` — Analisa market Bitcoin (BTC) terbaru',
+  '• `/chart <btc|keuangan> [hari|minggu|bulan]` — Kirim grafik visual',
+  '• `/cari <pertanyaan>` — Cari berita & info real-time (Google Search)',
+  '• `/rangkum [jam]` — Rangkum obrolan grup terakhir (khusus grup)',
   '• `/catat <masuk|keluar> <nominal> <deskripsi>`',
   '  Contoh: `/catat keluar 35rb makan siang`',
   '• `/rekap [hari|minggu|bulan]` — Laporan keuangan',
+  '• `/export [hari|minggu|bulan|semua]` — Export CSV ke Excel',
   '• `/tagihan` — Daftar tagihan belum dibayar',
   '• `/bayar <id>` — Tandai tagihan sudah dibayar',
+  '• `/ingatkan [hapus <id>]` — Daftar / hapus pengingat dinamis',
+  '• `/alert [BTC diatas|dibawah <usd> | hapus <id>]` — Price alert crypto',
+  '• `/memori [hapus <key>]` — Lihat / hapus memori & budget tersimpan',
   '• `/subscribe <btc|report|tagihan|all>` — Aktifkan jadwal otomatis',
   '• `/unsubscribe <btc|report|tagihan|all>` — Matikan jadwal otomatis',
   '• `/status` — Lihat status langganan chat ini',
   '',
-  '*Atau chat natural:*',
-  '• _"Beli kopi 25rb dan parkir 5rb"_',
-  '• _"Dapat gaji 8jt hari ini"_',
-  '• _"Ingatkan bayar WiFi 350rb tiap tanggal 20"_',
-  '• _"Gimana kondisi BTC sekarang?"_',
+  '*Fitur Multimodal & Chat Natural:*',
+  '• Kirim *foto struk / bukti transfer* untuk catat otomatis',
+  '• Kirim *voice note* untuk perintah atau tanya apa saja',
+  '• Kirim *PDF tagihan / invoice* untuk catat pengingat tagihan',
+  '• _"Ingat budget makan bulanan saya 2jt"_',
+  '• _"Ingetin 30 menit lagi matiin kompor"_',
+  '• _"Kabari kalau BTC tembus 100000 atau turun di bawah 85000"_',
+  '• _"Export laporan keuangan bulan ini ke CSV"_',
   '',
   '_Di grup, tag bot, reply pesan bot, atau gunakan prefix `/` atau `!ai`._',
 ].join('\n');
@@ -92,6 +121,51 @@ export async function handleCommand(ctx: CommandContext): Promise<string | null>
     case '/btc':
       return generateBtcAnalysis(ctx.ai, ctx.model, ctx.timeZone);
 
+    case '/cari':
+    case '/search': {
+      const query = args.join(' ').trim();
+      if (!query) {
+        return 'Format: `/cari <pertanyaan>`\nContoh: `/cari kenapa harga BTC naik hari ini`';
+      }
+      const result = await searchWebWithGemini(ctx.ai, ctx.model, query, ctx.timeZone);
+      return formatWebSearchReply(result);
+    }
+
+    case '/rangkum':
+    case '/summary': {
+      if (!ctx.isGroup) {
+        return 'Perintah `/rangkum` hanya berlaku di dalam grup WhatsApp.';
+      }
+      const hours = args[0] ? Number.parseInt(args[0], 10) : 24;
+      if (!Number.isInteger(hours) || hours < 1 || hours > 168) {
+        return 'Format: `/rangkum [jam]` (1–168 jam, default 24).\nContoh: `/rangkum 6`';
+      }
+      return summarizeGroupChat(ctx.db, ctx.ai, ctx.model, ctx.chatId, hours, ctx.timeZone);
+    }
+
+    case '/chart':
+    case '/grafik': {
+      const target = (args[0] ?? 'btc').toLowerCase();
+      if (target === 'btc' || target === 'bitcoin') {
+        await sendBtcChart(ctx.gowa, ctx.chatId, ctx.timeZone);
+        return '✅ Grafik BTC/USDT sudah dikirim.';
+      }
+      if (target === 'keuangan' || target === 'finance' || target === 'pengeluaran') {
+        const range = resolvePeriodRange(args[1], today, 'month');
+        const res = await sendFinanceChart(ctx.db, ctx.gowa, {
+          chatId: ctx.chatId,
+          periodLabel: range.label,
+          startDate: range.startDate ?? today,
+          endDate: range.endDate ?? today,
+        });
+        if (!res.hasData) {
+          return `Belum ada data pengeluaran pada periode *${range.label}* untuk dibuat grafiknya.`;
+        }
+        return `✅ Grafik pengeluaran *${range.label}* sudah dikirim.`;
+      }
+      return 'Format: `/chart <btc|keuangan> [hari|minggu|bulan]`\nContoh: `/chart btc` atau `/chart keuangan bulan`';
+    }
+
     case '/catat': {
       const direction = (args[0] ?? '').toLowerCase();
       const type =
@@ -123,28 +197,31 @@ export async function handleCommand(ctx: CommandContext): Promise<string | null>
     }
 
     case '/rekap': {
-      const period = (args[0] ?? 'hari').toLowerCase();
-      if (period === 'minggu' || period === 'week') {
-        return formatFinanceReport(
-          ctx.db,
-          ctx.chatId,
-          '7 Hari Terakhir',
-          addDays(today, -6),
-          today,
-          true
-        );
+      const range = resolvePeriodRange(args[0], today, 'today');
+      return formatFinanceReport(
+        ctx.db,
+        ctx.chatId,
+        range.label,
+        range.startDate ?? today,
+        range.endDate ?? today,
+        true
+      );
+    }
+
+    case '/export': {
+      const range = resolvePeriodRange(args[0], today, 'month');
+      const exported = await exportFinanceCsv(ctx.db, ctx.gowa, {
+        chatId: ctx.chatId,
+        periodLabel: range.label,
+        startDate: range.startDate,
+        endDate: range.endDate,
+        fileSlug: range.fileSlug,
+      });
+
+      if (exported.count === 0) {
+        return `Belum ada transaksi pada periode *${range.label}* untuk di-export.`;
       }
-      if (period === 'bulan' || period === 'month') {
-        return formatFinanceReport(
-          ctx.db,
-          ctx.chatId,
-          'Bulan Ini',
-          getMonthStart(today),
-          today,
-          true
-        );
-      }
-      return formatFinanceReport(ctx.db, ctx.chatId, 'Hari Ini', today, today, true);
+      return `✅ File *${exported.filename}* (${exported.count} transaksi) sudah dikirim.`;
     }
 
     case '/tagihan': {
@@ -165,6 +242,87 @@ export async function handleCommand(ctx: CommandContext): Promise<string | null>
         ? `\nJadwal berikutnya: *${res.nextDueDate}*`
         : '\nStatus: *Lunas*';
       return `✅ Tagihan *${res.bill.name}* (#${res.bill.id}) ditandai sudah dibayar.${nextInfo}`;
+    }
+
+    case '/memori':
+    case '/memory': {
+      if ((args[0] ?? '').toLowerCase() === 'hapus' || (args[0] ?? '').toLowerCase() === 'delete') {
+        const key = args[1];
+        if (!key) {
+          return 'Format: `/memori hapus <key>`\nLihat daftar key dengan `/memori`.';
+        }
+        const ok = deleteMemory(ctx.db, ctx.chatId, key);
+        return ok
+          ? `✅ Memori *${key}* berhasil dihapus.`
+          : `Memori *${key}* tidak ditemukan di chat ini.`;
+      }
+      const memories = listMemories(ctx.db, ctx.chatId, 30);
+      return formatMemoriesList(memories);
+    }
+
+    case '/ingatkan':
+    case '/reminder':
+    case '/reminders': {
+      if ((args[0] ?? '').toLowerCase() === 'hapus' || (args[0] ?? '').toLowerCase() === 'delete') {
+        const id = Number.parseInt(args[1] ?? '', 10);
+        if (!Number.isInteger(id) || id <= 0) {
+          return 'Format: `/ingatkan hapus <id>`\nLihat ID pengingat dengan `/ingatkan`.';
+        }
+        const ok = deleteReminder(ctx.db, ctx.chatId, id);
+        return ok
+          ? `✅ Pengingat #${id} dihapus.`
+          : `Pengingat #${id} tidak ditemukan di chat ini.`;
+      }
+      const reminders = listReminders(ctx.db, ctx.chatId, 'pending');
+      return formatRemindersList(reminders, ctx.timeZone);
+    }
+
+    case '/alert':
+    case '/alerts': {
+      if (args.length === 0) {
+        const alerts = listPriceAlerts(ctx.db, ctx.chatId, 'active');
+        return formatPriceAlertsList(alerts);
+      }
+
+      const first = args[0].toLowerCase();
+      if (first === 'hapus' || first === 'delete') {
+        const id = Number.parseInt(args[1] ?? '', 10);
+        if (!Number.isInteger(id) || id <= 0) {
+          return 'Format: `/alert hapus <id>`\nLihat ID alert dengan `/alert`.';
+        }
+        const ok = deletePriceAlert(ctx.db, ctx.chatId, id);
+        return ok
+          ? `✅ Price alert #${id} dihapus.`
+          : `Price alert #${id} tidak ditemukan di chat ini.`;
+      }
+
+      const dirRaw = (args[1] ?? '').toLowerCase();
+      const direction: AlertDirection | null =
+        dirRaw === 'diatas' || dirRaw === 'above' || dirRaw === 'naik' || dirRaw === '>'
+          ? 'above'
+          : dirRaw === 'dibawah' || dirRaw === 'below' || dirRaw === 'turun' || dirRaw === '<'
+            ? 'below'
+            : null;
+      const priceNum = Number(
+        (args[2] ?? '').replace(/[$,]/g, '')
+      );
+
+      if (!direction || !Number.isFinite(priceNum) || priceNum <= 0) {
+        return 'Format salah. Gunakan:\n`/alert <BTC|ETH|SOL> <diatas|dibawah> <harga_usd>`\nContoh: `/alert BTC diatas 100000`';
+      }
+
+      try {
+        const alert = addPriceAlert(ctx.db, {
+          chat_id: ctx.chatId,
+          symbol: args[0],
+          direction,
+          target_price: priceNum,
+        });
+        const condText = alert.direction === 'above' ? 'di atas' : 'di bawah';
+        return `✅ *Price alert #${alert.id} aktif*\n• Pair: *${alert.symbol}*\n• Kondisi: ${condText} *${formatUSD(alert.target_price)}*`;
+      } catch (err) {
+        return err instanceof Error ? err.message : 'Gagal membuat price alert.';
+      }
     }
 
     case '/subscribe':

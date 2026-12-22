@@ -9,12 +9,25 @@ Asisten chatbot AI untuk WhatsApp berbasis **TypeScript / Node.js 22**, terinteg
   - Group chat (`@g.us`): hanya merespons saat di-`@mention`, di-reply (pesan bot), menggunakan command `/...`, atau prefix `!ai`.
 - **Analisa Market BTC tiap 3 jam** (otomatis + perintah `/btc` atau tanya natural).
   - Mengambil data real-time dari Binance (fallback otomatis ke CoinGecko), menghitung EMA20/EMA50, RSI-14, Support/Resistance, lalu diringkas oleh Gemini.
-- **Pencatatan Pengeluaran & Pemasukan + Laporan Harian 23:00**
+- **Pencatatan Pengeluaran & Pemasukan + Laporan Harian 23:00 + Export CSV**
   - Data terpisah per chat/grup (`chat_id`).
-  - Mendukung bahasa natural (misal: _"beli kopi 25rb"_, _"gajian 8jt"_) dan perintah cepat (`/catat`, `/rekap`).
+  - Mendukung bahasa natural (misal: _"beli kopi 25rb"_, _"gajian 8jt"_), perintah cepat (`/catat`, `/rekap`), dan export CSV siap buka di Excel (`/export` atau minta lewat chat).
+- **Multimodal & Feedback Native WhatsApp (GOWA + Gemini 2.5)**
+  - **Reaction status otomatis:** `⏳` saat memproses → `✅` saat selesai (`❌` jika gagal).
+  - **Foto struk / bukti transfer:** otomatis diekstrak dan dicatat sebagai transaksi (di grup tambahkan caption `!ai` atau `@mention`).
+  - **Voice note (VN):** langsung dipahami Gemini dan dijalankan aksinya.
+  - **PDF tagihan / invoice:** otomatis dibaca untuk dicatat ke tagihan/transaksi.
 - **Pengingat Tagihan Pembayaran**
   - Tagihan sekali bayar maupun berulang (`weekly`, `monthly`, `yearly`).
   - Pengingat otomatis setiap hari mulai `BILL_REMINDER_HOUR` untuk tagihan H-N, H-1, hari H, atau terlambat.
+- **Long-Term Memory, Dynamic Reminder & Crypto Price Alert**
+  - **Memori Jangka Panjang per Chat (`/memori`):** bot mengingat preferensi, gaya trading, dan budget bulanan (dipakai juga saat memberi insight laporan harian 23:00).
+  - **Dynamic Reminder (`/ingatkan`):** buat pengingat bebas dengan waktu relatif (*"30 menit lagi"*) atau jadwal berulang (`daily`, `weekly`, `monthly`), dicek tiap menit.
+  - **Crypto Price Alert (`/alert`):** pantau harga BTC/ETH/SOL/dll (dicek tiap 5 menit via Binance + fallback CoinGecko) dan kabari otomatis saat target tercapai.
+- **Google Search Grounding, Rangkuman Grup & Grafik Visual**
+  - **Pencarian Web Real-Time (`/cari` / chat natural):** menggunakan Gemini Google Search grounding beserta daftar sumber untuk berita market, kurs, dan info terkini.
+  - **Rangkuman Obrolan Grup (`/rangkum [jam]`):** mengarsipkan pesan grup secara pasif di SQLite lalu merangkum topik utama, keputusan, dan *action items* (dibersihkan otomatis tiap jam 03:00).
+  - **Grafik Visual (`POST /send/image` via `/chart`):** kirim grafik PNG harga BTC/USDT + EMA20 dan grafik doughnut pengeluaran per kategori.
 - **Langganan Fleksibel per Chat**
   - Chat utama diset lewat `DEFAULT_CHAT_ID`, dan chat/grup lain bisa mengaktifkan/mematikan jadwal lewat `/subscribe` & `/unsubscribe`.
 
@@ -68,10 +81,17 @@ Saat testing lokal, Anda bisa mengekspos port `3000` dengan Cloudflare Tunnel (`
 | --- | --- |
 | `/help` | Tampilkan panduan penggunaan |
 | `/btc` | Analisa market BTC terbaru |
+| `/chart <btc\|keuangan> [hari\|minggu\|bulan]` | Kirim gambar grafik BTC atau pengeluaran |
+| `/cari <pertanyaan>` | Cari info/berita real-time via Google Search |
+| `/rangkum [jam]` | Rangkum obrolan grup dalam N jam terakhir (khusus grup) |
 | `/catat <masuk\|keluar> <nominal> <deskripsi>` | Catat transaksi (mendukung `25rb`, `50k`, `1.5jt`) |
 | `/rekap [hari\|minggu\|bulan]` | Laporan keuangan chat ini |
+| `/export [hari\|minggu\|bulan\|semua]` | Export laporan keuangan ke file CSV |
 | `/tagihan` | Daftar tagihan belum dibayar |
 | `/bayar <id>` | Tandai tagihan sudah dibayar |
+| `/ingatkan [hapus <id>]` | Lihat / hapus pengingat dinamis |
+| `/alert [BTC diatas\|dibawah <usd> \| hapus <id>]` | Buat / lihat / hapus price alert crypto |
+| `/memori [hapus <key>]` | Lihat / hapus memori & budget tersimpan |
 | `/subscribe <btc\|report\|tagihan\|all>` | Aktifkan jadwal otomatis untuk chat ini |
 | `/unsubscribe <btc\|report\|tagihan\|all>` | Nonaktifkan jadwal otomatis untuk chat ini |
 | `/status` | Lihat Chat ID dan status langganan |

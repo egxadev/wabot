@@ -24,7 +24,7 @@ const gowa = new GowaClient({
 });
 
 const ai = new GoogleGenAI({ apiKey: config.geminiApiKey });
-const assistant = new AssistantService(db, ai, config.geminiModel, config.timezone);
+const assistant = new AssistantService(db, ai, gowa, config.geminiModel, config.timezone);
 
 const app = new Hono();
 registerWebhookRoutes(app, { db, gowa, ai, assistant, config });

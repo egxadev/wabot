@@ -61,6 +61,7 @@ export function initDatabase(dbPath: string): AppDatabase {
       role TEXT NOT NULL CHECK(role IN ('user', 'assistant')),
       sender_name TEXT,
       content TEXT NOT NULL,
+      is_broadcast INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS idx_messages_chat_id
@@ -72,7 +73,66 @@ export function initDatabase(dbPath: string): AppDatabase {
       wa_message_id TEXT PRIMARY KEY,
       processed_at TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS memories (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      chat_id TEXT NOT NULL,
+      key TEXT NOT NULL,
+      value TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      UNIQUE(chat_id, key)
+    );
+    CREATE INDEX IF NOT EXISTS idx_memories_chat_id
+      ON memories (chat_id);
+
+    CREATE TABLE IF NOT EXISTS reminders (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      chat_id TEXT NOT NULL,
+      message TEXT NOT NULL,
+      remind_at TEXT NOT NULL,
+      recurrence TEXT NOT NULL DEFAULT 'none' CHECK(recurrence IN ('none', 'daily', 'weekly', 'monthly')),
+      status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending', 'done')),
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_reminders_status_time
+      ON reminders (status, remind_at);
+    CREATE INDEX IF NOT EXISTS idx_reminders_chat_status
+      ON reminders (chat_id, status, remind_at);
+
+    CREATE TABLE IF NOT EXISTS price_alerts (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      chat_id TEXT NOT NULL,
+      symbol TEXT NOT NULL,
+      direction TEXT NOT NULL CHECK(direction IN ('above', 'below')),
+      target_price REAL NOT NULL,
+      status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active', 'triggered')),
+      created_at TEXT NOT NULL,
+      triggered_at TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_price_alerts_status_symbol
+      ON price_alerts (status, symbol);
+    CREATE INDEX IF NOT EXISTS idx_price_alerts_chat_status
+      ON price_alerts (chat_id, status);
+
+    CREATE TABLE IF NOT EXISTS group_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      chat_id TEXT NOT NULL,
+      sender_name TEXT NOT NULL,
+      content TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_group_logs_chat_created
+      ON group_logs (chat_id, created_at);
   `);
+
+  // Idempotent migration for existing databases created before is_broadcast existed
+  const msgColumns = db
+    .prepare(`PRAGMA table_info(messages)`)
+    .all() as Array<{ name: string }>;
+  if (!msgColumns.some((col) => col.name === 'is_broadcast')) {
+    db.exec(`ALTER TABLE messages ADD COLUMN is_broadcast INTEGER NOT NULL DEFAULT 0`);
+  }
 
   return db;
 }
