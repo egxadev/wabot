@@ -22,6 +22,7 @@ export function initDatabase(dbPath: string): AppDatabase {
       btc_enabled INTEGER NOT NULL DEFAULT 0,
       finance_report_enabled INTEGER NOT NULL DEFAULT 0,
       bill_reminder_enabled INTEGER NOT NULL DEFAULT 1,
+      response_style TEXT NOT NULL DEFAULT 'kasual',
       updated_at TEXT NOT NULL
     );
 
@@ -193,6 +194,16 @@ export function initDatabase(dbPath: string): AppDatabase {
     CREATE INDEX IF NOT EXISTS idx_scheduled_messages_requester
       ON scheduled_messages (requester_chat_id, status, send_at);
   `);
+
+  // Idempotent migration for existing databases created before response_style existed
+  const subColumns = db
+    .prepare(`PRAGMA table_info(chat_subscriptions)`)
+    .all() as Array<{ name: string }>;
+  if (!subColumns.some((col) => col.name === 'response_style')) {
+    db.exec(
+      `ALTER TABLE chat_subscriptions ADD COLUMN response_style TEXT NOT NULL DEFAULT 'kasual'`
+    );
+  }
 
   // Idempotent migration for existing databases created before is_broadcast existed
   const msgColumns = db

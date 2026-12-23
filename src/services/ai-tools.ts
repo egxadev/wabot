@@ -14,7 +14,13 @@ import {
   listPriceAlerts,
   type AlertDirection,
 } from '../db/price-alerts.js';
-import { setSubscription, type SubscriptionFeature } from '../db/chats.js';
+import {
+  parseResponseStyle,
+  RESPONSE_STYLE_META,
+  setResponseStyle,
+  setSubscription,
+  type SubscriptionFeature,
+} from '../db/chats.js';
 import {
   formatUtcIsoToLocal,
   getCurrentDateTimeString,
@@ -567,6 +573,23 @@ export const TOOL_DECLARATIONS: FunctionDeclaration[] = [
         id: { type: 'number', description: 'ID pesan terjadwal.' },
       },
       required: ['id'],
+    },
+  },
+  {
+    name: 'set_response_style',
+    description:
+      'Ubah gaya bahasa / nada respon bot untuk chat ini: profesional, kasual, to_the_point, atau humoris.',
+    parametersJsonSchema: {
+      type: 'object',
+      properties: {
+        style: {
+          type: 'string',
+          enum: ['profesional', 'kasual', 'to_the_point', 'humoris'],
+          description:
+            'profesional (formal & sopan), kasual (santai & ramah), to_the_point (singkat & langsung inti), humoris (jenaka & ringan).',
+        },
+      },
+      required: ['style'],
     },
   },
   {
@@ -1126,6 +1149,22 @@ export async function executeAssistantTool(
       const id = Number(args.id);
       const cancelled = cancelScheduledMessage(db, ctx.chatId, id);
       return { success: cancelled, id };
+    }
+
+    case 'set_response_style': {
+      const style = parseResponseStyle(String(args.style ?? ''));
+      if (!style) {
+        return {
+          error:
+            'Gaya bahasa tidak valid. Pilih: profesional, kasual, to_the_point, atau humoris.',
+        };
+      }
+      setResponseStyle(db, ctx.chatId, style);
+      return {
+        success: true,
+        style,
+        label: RESPONSE_STYLE_META[style].label,
+      };
     }
 
     case 'update_subscription': {

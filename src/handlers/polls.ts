@@ -1,5 +1,6 @@
 import type { GoogleGenAI } from '@google/genai';
 import type { AppConfig } from '../config.js';
+import { RESPONSE_STYLE_META, type ResponseStyle } from '../db/chats.js';
 import type { AppDatabase } from '../db/index.js';
 import { saveMessage } from '../db/messages.js';
 import { recordMessageAction } from '../db/message-actions.js';
@@ -38,6 +39,13 @@ const QUICK_MENU_ACTIONS: Record<string, string> = {
   '⏰ Cek Pengingat Aktif': '/ingatkan',
 };
 
+const STYLE_POLL_ACTIONS: Record<string, string> = {
+  [RESPONSE_STYLE_META.profesional.pollOption]: '/gaya profesional',
+  [RESPONSE_STYLE_META.kasual.pollOption]: '/gaya kasual',
+  [RESPONSE_STYLE_META.to_the_point.pollOption]: '/gaya to_the_point',
+  [RESPONSE_STYLE_META.humoris.pollOption]: '/gaya humoris',
+};
+
 export const APPROVAL_YES_OPTION = '✅ Ya, Hapus Sekarang';
 const APPROVAL_NO_OPTION = '❌ Batal';
 export const OUTBOUND_APPROVE_OPTION = '✅ Ya, Kirim / Jadwalkan';
@@ -64,6 +72,35 @@ export async function sendQuickMenuPoll(
       question,
       options,
       meta: { actions: QUICK_MENU_ACTIONS },
+    });
+  }
+  return sent.messageId;
+}
+
+export async function sendStylePickerPoll(
+  db: AppDatabase,
+  gowa: GowaClient,
+  chatId: string,
+  currentStyle: ResponseStyle
+): Promise<string | undefined> {
+  const currentLabel = RESPONSE_STYLE_META[currentStyle].label;
+  const question = `🎭 Pilih Gaya Respon Bot (aktif: ${currentLabel}):`;
+  const options = Object.keys(STYLE_POLL_ACTIONS);
+  const sent = await gowa.sendPoll({
+    phone: chatId,
+    question,
+    options,
+    max_answer: 1,
+  });
+
+  if (sent.messageId) {
+    savePoll(db, {
+      poll_wa_id: sent.messageId,
+      chat_id: chatId,
+      kind: 'menu',
+      question,
+      options,
+      meta: { actions: STYLE_POLL_ACTIONS },
     });
   }
   return sent.messageId;

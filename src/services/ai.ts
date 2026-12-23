@@ -1,5 +1,6 @@
 import type { Content, GoogleGenAI, Part } from '@google/genai';
 import type { AppDatabase } from '../db/index.js';
+import { getSubscription, RESPONSE_STYLE_META } from '../db/chats.js';
 import { listMemories } from '../db/memories.js';
 import type { CreatedEntity } from '../db/message-actions.js';
 import { getRecentMessages } from '../db/messages.js';
@@ -40,6 +41,8 @@ export class AssistantService {
   private buildSystemInstruction(ctx: AssistantContext): string {
     const today = getTodayDate(this.timeZone);
     const nowStr = getCurrentDateTimeString(this.timeZone);
+    const sub = getSubscription(this.db, ctx.chatId);
+    const styleRule = RESPONSE_STYLE_META[sub.response_style].promptRule;
     const memories = listMemories(this.db, ctx.chatId, 25);
     const memorySection =
       memories.length > 0
@@ -51,7 +54,9 @@ export class AssistantService {
         : [];
 
     return [
-      'Kamu adalah asisten AI pribadi di WhatsApp berbahasa Indonesia yang ramah, ringkas, dan praktis.',
+      'Kamu adalah asisten AI pribadi di WhatsApp berbahasa Indonesia.',
+      styleRule,
+      'Aturan gaya bahasa hanya mengatur nada dan cara penyampaian; jangan mengubah akurasi angka, tanggal, atau hasil eksekusi tool.',
       `Waktu sekarang: ${nowStr} (${this.timeZone}), tanggal ISO: ${today}.`,
       `Jenis chat: ${ctx.isGroup ? 'Grup WhatsApp' : 'Personal Chat'}.`,
       `Pengirim pesan saat ini: ${ctx.senderName}.`,
@@ -81,6 +86,7 @@ export class AssistantService {
       '- Di grup, jika user meminta split bill, membagi patungan, atau men-tag anggota tertentu berdasarkan nama, panggil get_group_members terlebih dahulu lalu tulis tag `@<nomor_hp>` (contoh `@628123456789`) di teks balasan agar ter-mention otomatis di WhatsApp.',
       '- Jika user meminta jawaban menggunakan suara / Voice Note ("balas pakai VN", "bacakan pakai suara"), panggil send_voice_note dengan naskah lisan bahasa Indonesia yang natural dan ringkas.',
       '- Di Personal Chat, jika user meminta mengirim atau menjadwalkan pesan WhatsApp ke kontak/orang lain, cari dulu nomornya dengan search_contacts (jika hanya menyebut nama), lalu panggil request_outbound_message_poll agar user menyetujui lewat Poll Konfirmasi 1-tap sebelum pesan dikirim.',
+      '- Jika user meminta mengubah gaya bahasa/nada respon bot (profesional, kasual/santai, to_the_point/singkat, atau humoris), panggil set_response_style.',
       '- Jangan pernah mengarang data transaksi, saldo, tagihan, atau harga BTC.',
     ].join('\n');
   }

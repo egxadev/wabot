@@ -235,7 +235,8 @@ pm2 restart wabot
 | --- | --- | --- |
 | **Navigasi & Status** | `/help` atau `/start` | Menampilkan panduan lengkap penggunaan bot. |
 | | `/menu` | Membuka **Menu Cepat Interaktif** berupa Poll 1-tap. |
-| | `/status` | Menampilkan `Chat ID`, timezone, dan status langganan jadwal otomatis. |
+| | `/gaya [profesional\|kasual\|to_the_point\|humoris]` | Mengatur gaya bahasa respon bot per chat (tanpa argumen → kirim Poll 1-tap). |
+| | `/status` | Menampilkan `Chat ID`, timezone, gaya respon, dan status langganan jadwal otomatis. |
 | | `/subscribe <btc\|report\|tagihan\|all>` | Mengaktifkan jadwal otomatis di chat/grup ini. |
 | | `/unsubscribe <btc\|report\|tagihan\|all>` | Menonaktifkan jadwal otomatis di chat/grup ini. |
 | **Keuangan** | `/catat <masuk\|keluar> <nominal> <ket>` | Mencatat transaksi cepat (contoh: `/catat keluar 35rb makan siang`). |

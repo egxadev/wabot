@@ -137,12 +137,14 @@ export async function answerWithVoiceNote(
     ttsModel: string;
     voiceName: string;
     replyMessageId?: string;
+    styleInstruction?: string;
   }
 ): Promise<{ transcript: string; messageId?: string; pttUsed: boolean }> {
   const textResp = await ai.models.generateContent({
     model: params.textModel,
     contents: [
       'Jawab permintaan berikut dalam bahasa Indonesia percakapan lisan yang natural untuk dibacakan lewat Voice Note WhatsApp.',
+      ...(params.styleInstruction ? [params.styleInstruction] : []),
       'Maksimal 80 kata, langsung ke inti, tanpa simbol markdown, tanpa bullet, dan tanpa URL.',
       `Permintaan: ${params.prompt}`,
     ].join('\n'),

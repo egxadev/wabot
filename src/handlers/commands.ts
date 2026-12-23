@@ -2,6 +2,9 @@ import type { GoogleGenAI } from '@google/genai';
 import type { AppDatabase } from '../db/index.js';
 import {
   getSubscription,
+  parseResponseStyle,
+  RESPONSE_STYLE_META,
+  setResponseStyle,
   setSubscription,
   type SubscriptionFeature,
 } from '../db/chats.js';
@@ -50,6 +53,7 @@ import {
   getLatestGroupPollReport,
   sendQuickMenuPoll,
   sendResetApprovalPoll,
+  sendStylePickerPoll,
 } from './polls.js';
 import type { GowaClient } from '../whatsapp/client.js';
 
@@ -77,6 +81,7 @@ const HELP_TEXT = [
   '*Perintah Cepat:*',
   '• `/help` — Tampilkan panduan ini',
   '• `/menu` — Buka Menu Cepat Interaktif (1-tap Poll)',
+  '• `/gaya [profesional|kasual|to_the_point|humoris]` — Atur gaya bahasa bot',
   '• `/suara <pertanyaan>` — Jawab dengan Voice Note (PTT)',
   '• `/btc` — Analisa market Bitcoin (BTC) terbaru',
   '• `/chart <btc|keuangan> [hari|minggu|bulan]` — Kirim grafik visual',
@@ -159,12 +164,37 @@ export async function handleCommand(ctx: CommandContext): Promise<string | null>
       return '';
     }
 
+    case '/gaya':
+    case '/style': {
+      if (args.length === 0) {
+        const sub = getSubscription(ctx.db, ctx.chatId);
+        await sendStylePickerPoll(ctx.db, ctx.gowa, ctx.chatId, sub.response_style);
+        return '';
+      }
+      const style = parseResponseStyle(args.join(' '));
+      if (!style) {
+        return [
+          'Gaya bahasa tidak dikenal. Pilih salah satu:',
+          '• `profesional` — Formal, sopan, terstruktur',
+          '• `kasual` — Santai, ramah, hangat',
+          '• `to_the_point` — Singkat, padat, langsung inti',
+          '• `humoris` — Jenaka dengan humor ringan',
+          '',
+          '_Ketik `/gaya` tanpa argumen untuk memilih lewat Poll 1-tap._',
+        ].join('\n');
+      }
+      setResponseStyle(ctx.db, ctx.chatId, style);
+      const meta = RESPONSE_STYLE_META[style];
+      return `✅ Gaya respon chat ini diubah ke *${meta.label}*.\n_${meta.shortDesc}_`;
+    }
+
     case '/suara':
     case '/vn': {
       const prompt = args.join(' ').trim();
       if (!prompt) {
         return 'Format: `/suara <pertanyaan atau teks>`\nContoh: `/suara beri semangat pagi singkat`';
       }
+      const sub = getSubscription(ctx.db, ctx.chatId);
       await answerWithVoiceNote(ctx.ai, ctx.gowa, {
         chatId: ctx.chatId,
         prompt,
@@ -172,6 +202,7 @@ export async function handleCommand(ctx: CommandContext): Promise<string | null>
         ttsModel: ctx.ttsModel ?? 'gemini-2.5-flash-preview-tts',
         voiceName: ctx.ttsVoice ?? 'Kore',
         replyMessageId: ctx.isGroup ? ctx.replyToMessageId : undefined,
+        styleInstruction: RESPONSE_STYLE_META[sub.response_style].promptRule,
       });
       return '';
     }
@@ -479,6 +510,7 @@ export async function handleCommand(ctx: CommandContext): Promise<string | null>
         '*ℹ️ Status Asisten Chat Ini*',
         `• Chat ID: \`${ctx.chatId}\``,
         `• Timezone: ${ctx.timeZone}`,
+        `• Gaya Respon: *${RESPONSE_STYLE_META[sub.response_style].label}* (\`/gaya\`)`,
         '',
         '*Jadwal Otomatis:*',
         `• Analisa BTC (tiap 3 jam): ${sub.btc_enabled ? '✅ Aktif' : '❌ Nonaktif'}`,
