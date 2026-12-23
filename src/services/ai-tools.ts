@@ -610,7 +610,7 @@ export const TOOL_DECLARATIONS: FunctionDeclaration[] = [
   },
 ];
 
-export interface ToolRuntimeDeps {
+interface ToolRuntimeDeps {
   db: AppDatabase;
   ai: GoogleGenAI;
   gowa: GowaClient;

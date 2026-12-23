@@ -1,6 +1,6 @@
 import type { AppDatabase } from './index.js';
 
-export type ScheduledMessageStatus = 'pending' | 'sent' | 'cancelled';
+type ScheduledMessageStatus = 'pending' | 'sent' | 'cancelled';
 
 export interface ScheduledMessage {
   id: number;

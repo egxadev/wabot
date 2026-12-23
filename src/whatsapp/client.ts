@@ -11,7 +11,7 @@ import type {
   SendPollRequest,
 } from './types.js';
 
-export interface GowaClientOptions {
+interface GowaClientOptions {
   baseUrl: string;
   username: string;
   password: string;

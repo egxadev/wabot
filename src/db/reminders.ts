@@ -1,7 +1,7 @@
 import type { AppDatabase } from './index.js';
 import { advanceReminderUtcIso, type ReminderRecurrence } from '../utils/date.js';
 
-export type ReminderStatus = 'pending' | 'done';
+type ReminderStatus = 'pending' | 'done';
 
 export interface Reminder {
   id: number;
@@ -14,7 +14,7 @@ export interface Reminder {
   updated_at: string;
 }
 
-export interface AddReminderInput {
+interface AddReminderInput {
   chat_id: string;
   message: string;
   remind_at: string;

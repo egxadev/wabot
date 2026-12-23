@@ -1,6 +1,6 @@
 import type { AppDatabase } from './index.js';
 
-export type ActionEntityType =
+type ActionEntityType =
   | 'transaction'
   | 'bill'
   | 'reminder'

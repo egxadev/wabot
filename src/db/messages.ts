@@ -1,8 +1,8 @@
 import type { AppDatabase } from './index.js';
 
-export type MessageRole = 'user' | 'assistant';
+type MessageRole = 'user' | 'assistant';
 
-export interface StoredMessage {
+interface StoredMessage {
   id: number;
   chat_id: string;
   wa_message_id: string | null;

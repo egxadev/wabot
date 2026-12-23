@@ -1,6 +1,6 @@
 import type { AppDatabase } from './index.js';
 
-export type TransactionType = 'income' | 'expense';
+type TransactionType = 'income' | 'expense';
 
 export interface Transaction {
   id: number;
@@ -15,7 +15,7 @@ export interface Transaction {
   created_at: string;
 }
 
-export interface AddTransactionInput {
+interface AddTransactionInput {
   chat_id: string;
   sender_jid?: string | null;
   sender_name?: string | null;
@@ -26,14 +26,14 @@ export interface AddTransactionInput {
   occurred_date: string;
 }
 
-export interface CategoryBreakdown {
+interface CategoryBreakdown {
   category: string;
   type: TransactionType;
   total: number;
   count: number;
 }
 
-export interface FinanceSummary {
+interface FinanceSummary {
   totalIncome: number;
   totalExpense: number;
   balance: number;

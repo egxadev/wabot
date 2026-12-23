@@ -6,7 +6,7 @@ export interface GowaWebhookEvent {
   payload?: GowaMessagePayload;
 }
 
-export interface GowaMediaInfo {
+interface GowaMediaInfo {
   mime_type?: string;
   file_name?: string;
   file_length?: number;

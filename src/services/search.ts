@@ -1,12 +1,12 @@
 import type { GoogleGenAI } from '@google/genai';
 import { getCurrentDateTimeString } from '../utils/date.js';
 
-export interface SearchSource {
+interface SearchSource {
   title: string;
   uri: string;
 }
 
-export interface WebSearchResult {
+interface WebSearchResult {
   answer: string;
   sources: SearchSource[];
 }

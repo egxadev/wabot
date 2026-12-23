@@ -28,7 +28,7 @@ import { resolveSenderName } from '../whatsapp/signature.js';
 import type { GowaMessagePayload } from '../whatsapp/types.js';
 import type { SupportedMediaKind } from './webhook.js';
 
-export interface InteractiveDeps {
+interface InteractiveDeps {
   db: AppDatabase;
   gowa: GowaClient;
   config: AppConfig;
@@ -87,7 +87,7 @@ export function getInitialProgressLabel(
     return null;
   }
 
-  return '⏳ _Sedang memproses..._';
+  return null;
 }
 
 export function rollbackEntities(

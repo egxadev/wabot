@@ -1,7 +1,7 @@
 import type { AppDatabase } from './index.js';
 
 export type AlertDirection = 'above' | 'below';
-export type PriceAlertStatus = 'active' | 'triggered';
+type PriceAlertStatus = 'active' | 'triggered';
 
 export interface PriceAlert {
   id: number;

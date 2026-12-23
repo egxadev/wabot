@@ -37,7 +37,7 @@ import {
   isPriceAlertTriggered,
 } from '../services/alerts.js';
 
-export interface SchedulerDependencies {
+interface SchedulerDependencies {
   db: AppDatabase;
   gowa: GowaClient;
   ai: GoogleGenAI;

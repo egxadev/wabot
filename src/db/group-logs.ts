@@ -1,6 +1,6 @@
 import type { AppDatabase } from './index.js';
 
-export interface GroupLogEntry {
+interface GroupLogEntry {
   id: number;
   chat_id: string;
   sender_name: string;

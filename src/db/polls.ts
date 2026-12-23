@@ -2,8 +2,8 @@ import { createHash } from 'node:crypto';
 import type { GowaPollPayload } from '../whatsapp/types.js';
 import type { AppDatabase } from './index.js';
 
-export type PollKind = 'menu' | 'approval' | 'group_poll';
-export type PollStatus = 'open' | 'closed';
+type PollKind = 'menu' | 'approval' | 'group_poll';
+type PollStatus = 'open' | 'closed';
 
 export interface StoredPoll {
   poll_wa_id: string;

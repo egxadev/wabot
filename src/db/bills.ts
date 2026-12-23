@@ -2,7 +2,7 @@ import type { AppDatabase } from './index.js';
 import { ensureChatSubscriptionRow } from './chats.js';
 import { advanceRecurrenceDate, daysBetween, type Recurrence } from '../utils/date.js';
 
-export type BillStatus = 'pending' | 'paid';
+type BillStatus = 'pending' | 'paid';
 
 export interface Bill {
   id: number;
@@ -19,7 +19,7 @@ export interface Bill {
   updated_at: string;
 }
 
-export interface AddBillInput {
+interface AddBillInput {
   chat_id: string;
   name: string;
   amount?: number | null;

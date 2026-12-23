@@ -57,7 +57,7 @@ import {
 } from './polls.js';
 import type { GowaClient } from '../whatsapp/client.js';
 
-export interface CommandContext {
+interface CommandContext {
   db: AppDatabase;
   ai: GoogleGenAI;
   gowa: GowaClient;

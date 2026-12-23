@@ -58,7 +58,7 @@ interface MediaDescriptor {
   fallbackPath?: string;
 }
 
-export interface ShouldProcessOptions {
+interface ShouldProcessOptions {
   deviceJid?: string;
   botPhone?: string;
   botPrefix: string;
@@ -66,7 +66,7 @@ export interface ShouldProcessOptions {
   isBotReplyTarget: (repliedToId: string | undefined) => boolean;
 }
 
-export interface ShouldProcessResult {
+interface ShouldProcessResult {
   shouldProcess: boolean;
   isGroup: boolean;
   cleanedText: string;
@@ -309,7 +309,7 @@ export function shouldProcessMessage(
   return { shouldProcess: false, isGroup: true, cleanedText: '', reason: 'group_no_trigger' };
 }
 
-export interface WebhookDependencies {
+interface WebhookDependencies {
   db: AppDatabase;
   gowa: GowaClient;
   ai: GoogleGenAI;
@@ -354,6 +354,11 @@ async function processIncomingMessage(
     gowa.sendChatPresence(chatId, 'start'),
     gowa.sendReaction(chatId, targetUserWaId, '⏳'),
   ]);
+
+  const typingTimer = setInterval(() => {
+    void gowa.sendChatPresence(chatId, 'start');
+  }, 8000);
+  typingTimer.unref?.();
 
   let progressMessageId: string | undefined = options.existingBotWaId;
   const initialProgress = getInitialProgressLabel(cleanedText, media?.kind);
@@ -576,6 +581,7 @@ async function processIncomingMessage(
       console.error('[webhook] Failed sending error message:', sendErr);
     }
   } finally {
+    clearInterval(typingTimer);
     await Promise.all([
       gowa.sendChatPresence(chatId, 'stop'),
       gowa.sendReaction(chatId, targetUserWaId, succeeded ? '✅' : '❌'),

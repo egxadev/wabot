@@ -81,7 +81,7 @@ function normalizeStoredStyle(raw: string | undefined): ResponseStyle {
   return parseResponseStyle(raw) ?? DEFAULT_RESPONSE_STYLE;
 }
 
-export interface ChatSubscription {
+interface ChatSubscription {
   chat_id: string;
   btc_enabled: boolean;
   finance_report_enabled: boolean;

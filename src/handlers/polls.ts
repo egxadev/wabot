@@ -305,7 +305,7 @@ function formatPollResultsText(
   return lines.join('\n');
 }
 
-export interface PollVoteHandlerDeps {
+interface PollVoteHandlerDeps {
   db: AppDatabase;
   gowa: GowaClient;
   ai: GoogleGenAI;

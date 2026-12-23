@@ -104,7 +104,7 @@ describe('Paket Interaktif Inti: live progress, read receipt, reactions, edit, r
     return { app, calls, postWebhook };
   }
 
-  it('sends read receipt and edits live progress placeholder into final AI answer', async () => {
+  it('sends read receipt and uses GOWA typing presence without placeholder bubble for normal chat', async () => {
     const { calls, postWebhook } = setupTestApp('Halo Ega, siap membantu!');
 
     const res = await postWebhook({
@@ -131,14 +131,29 @@ describe('Paket Interaktif Inti: live progress, read receipt, reactions, edit, r
     expect(
       calls.some((c) => c.url.endsWith('/message/U-PROGRESS-1/read') && c.body.phone === chatId)
     ).toBe(true);
-    // Initial progress bubble sent once
+    // Native typing presence start & stop sent via GOWA
+    expect(
+      calls.some(
+        (c) =>
+          c.url.endsWith('/send/chat-presence') &&
+          c.body.phone === chatId &&
+          c.body.action === 'start'
+      )
+    ).toBe(true);
+    expect(
+      calls.some(
+        (c) =>
+          c.url.endsWith('/send/chat-presence') &&
+          c.body.phone === chatId &&
+          c.body.action === 'stop'
+      )
+    ).toBe(true);
+    // Final answer sent directly without "Sedang memproses..." placeholder edit
     const sends = calls.filter((c) => c.url.endsWith('/send/message'));
     expect(sends).toHaveLength(1);
-    expect(String(sends[0].body.message)).toContain('Sedang memproses');
-    // Placeholder edited in-place with final text
+    expect(sends[0].body.message).toBe('Halo Ega, siap membantu!');
     const updates = calls.filter((c) => c.url.endsWith('/message/BOT-MSG-1/update'));
-    expect(updates).toHaveLength(1);
-    expect(updates[0].body.message).toBe('Halo Ega, siap membantu!');
+    expect(updates).toHaveLength(0);
   });
 
   it('undoes created transaction when user reacts with 🗑️', async () => {
