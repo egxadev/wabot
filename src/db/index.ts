@@ -11,6 +11,9 @@ export function initDatabase(dbPath: string): AppDatabase {
 
   const db = new Database(dbPath);
   db.pragma('journal_mode = WAL');
+  db.pragma('synchronous = NORMAL');
+  db.pragma('busy_timeout = 5000');
+  db.pragma('temp_store = MEMORY');
   db.pragma('foreign_keys = ON');
 
   db.exec(`
@@ -73,6 +76,8 @@ export function initDatabase(dbPath: string): AppDatabase {
       wa_message_id TEXT PRIMARY KEY,
       processed_at TEXT NOT NULL
     );
+    CREATE INDEX IF NOT EXISTS idx_processed_webhooks_at
+      ON processed_webhooks (processed_at);
 
     CREATE TABLE IF NOT EXISTS memories (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -124,6 +129,69 @@ export function initDatabase(dbPath: string): AppDatabase {
     );
     CREATE INDEX IF NOT EXISTS idx_group_logs_chat_created
       ON group_logs (chat_id, created_at);
+
+    CREATE TABLE IF NOT EXISTS message_actions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      chat_id TEXT NOT NULL,
+      user_wa_id TEXT,
+      bot_wa_id TEXT,
+      entity_type TEXT NOT NULL CHECK(entity_type IN ('transaction', 'bill', 'reminder', 'bill_reminder', 'fired_reminder', 'scheduled_message')),
+      entity_id INTEGER NOT NULL,
+      meta TEXT,
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_message_actions_bot_wa
+      ON message_actions (chat_id, bot_wa_id);
+    CREATE INDEX IF NOT EXISTS idx_message_actions_user_wa
+      ON message_actions (chat_id, user_wa_id);
+
+    CREATE TABLE IF NOT EXISTS bot_replies (
+      chat_id TEXT NOT NULL,
+      user_wa_id TEXT NOT NULL,
+      bot_wa_id TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      PRIMARY KEY (chat_id, user_wa_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS polls (
+      poll_wa_id TEXT NOT NULL,
+      chat_id TEXT NOT NULL,
+      kind TEXT NOT NULL CHECK(kind IN ('menu', 'approval', 'group_poll')),
+      question TEXT NOT NULL,
+      options_json TEXT NOT NULL,
+      meta_json TEXT,
+      status TEXT NOT NULL DEFAULT 'open' CHECK(status IN ('open', 'closed')),
+      created_at TEXT NOT NULL,
+      PRIMARY KEY (chat_id, poll_wa_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_polls_chat_kind_created
+      ON polls (chat_id, kind, created_at);
+
+    CREATE TABLE IF NOT EXISTS poll_votes (
+      chat_id TEXT NOT NULL,
+      poll_wa_id TEXT NOT NULL,
+      voter_jid TEXT NOT NULL,
+      voter_name TEXT,
+      selected_json TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      PRIMARY KEY (chat_id, poll_wa_id, voter_jid)
+    );
+
+    CREATE TABLE IF NOT EXISTS scheduled_messages (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      requester_chat_id TEXT NOT NULL,
+      target_jid TEXT NOT NULL,
+      target_label TEXT NOT NULL,
+      message TEXT NOT NULL,
+      send_at TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending', 'sent', 'cancelled')),
+      created_at TEXT NOT NULL,
+      sent_at TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_scheduled_messages_status_time
+      ON scheduled_messages (status, send_at);
+    CREATE INDEX IF NOT EXISTS idx_scheduled_messages_requester
+      ON scheduled_messages (requester_chat_id, status, send_at);
   `);
 
   // Idempotent migration for existing databases created before is_broadcast existed
@@ -132,6 +200,34 @@ export function initDatabase(dbPath: string): AppDatabase {
     .all() as Array<{ name: string }>;
   if (!msgColumns.some((col) => col.name === 'is_broadcast')) {
     db.exec(`ALTER TABLE messages ADD COLUMN is_broadcast INTEGER NOT NULL DEFAULT 0`);
+  }
+
+  // Idempotent migration if message_actions was created before 'scheduled_message' entity_type existed
+  const maSchema = db
+    .prepare(
+      `SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'message_actions'`
+    )
+    .get() as { sql?: string } | undefined;
+  if (maSchema?.sql && !maSchema.sql.includes('scheduled_message')) {
+    db.exec(`
+      ALTER TABLE message_actions RENAME TO message_actions_old;
+      CREATE TABLE message_actions (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        chat_id TEXT NOT NULL,
+        user_wa_id TEXT,
+        bot_wa_id TEXT,
+        entity_type TEXT NOT NULL CHECK(entity_type IN ('transaction', 'bill', 'reminder', 'bill_reminder', 'fired_reminder', 'scheduled_message')),
+        entity_id INTEGER NOT NULL,
+        meta TEXT,
+        created_at TEXT NOT NULL
+      );
+      INSERT INTO message_actions SELECT * FROM message_actions_old;
+      DROP TABLE message_actions_old;
+      CREATE INDEX IF NOT EXISTS idx_message_actions_bot_wa
+        ON message_actions (chat_id, bot_wa_id);
+      CREATE INDEX IF NOT EXISTS idx_message_actions_user_wa
+        ON message_actions (chat_id, user_wa_id);
+    `);
   }
 
   return db;

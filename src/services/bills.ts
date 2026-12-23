@@ -1,5 +1,4 @@
-import type { AppDatabase } from '../db/index.js';
-import { getPendingBillsDue, type Bill } from '../db/bills.js';
+import type { Bill } from '../db/bills.js';
 import { daysBetween, formatIDR } from '../utils/date.js';
 
 function formatDueBadge(dueDate: string, todayDate: string): string {
@@ -44,14 +43,6 @@ export function formatBillsList(bills: Bill[], todayDate: string): string {
   return lines.join('\n');
 }
 
-export function getDueRemindersForChat(
-  db: AppDatabase,
-  chatId: string,
-  todayDate: string
-): Bill[] {
-  return getPendingBillsDue(db, chatId, todayDate);
-}
-
 export function formatBillReminderMessage(bills: Bill[], todayDate: string): string {
   const lines = ['*⏰ Pengingat Tagihan Pembayaran*', ''];
   for (const bill of bills) {
@@ -61,9 +52,10 @@ export function formatBillReminderMessage(bills: Bill[], todayDate: string): str
       `• #${bill.id} *${bill.name}* (${amountText})\n  Jatuh tempo: ${bill.due_date} — ${badge}`
     );
   }
-  lines.push(
-    '',
-    'Balas `/bayar <id>` atau bilang _"sudah bayar <nama tagihan>"_ setelah pembayaran selesai.'
-  );
+  const footer =
+    bills.length === 1
+      ? 'React `✅` pada pesan ini untuk tandai lunas (+ catat pengeluaran), atau ketik `/bayar <id>`.'
+      : 'Balas `/bayar <id>` atau bilang _"sudah bayar <nama tagihan>"_ setelah pembayaran selesai.';
+  lines.push('', footer);
   return lines.join('\n');
 }

@@ -79,6 +79,35 @@ export function isBotMessageId(db: AppDatabase, waMessageId: string | undefined)
   return Boolean(row);
 }
 
+export function updateStoredMessageByWaId(
+  db: AppDatabase,
+  chatId: string,
+  waMessageId: string,
+  newContent: string
+): void {
+  if (!waMessageId) return;
+  db.prepare(
+    `UPDATE messages SET content = ? WHERE chat_id = ? AND wa_message_id = ?`
+  ).run(newContent, chatId, waMessageId);
+}
+
+export function deleteMessagesByWaIds(
+  db: AppDatabase,
+  chatId: string,
+  waIds: Array<string | undefined | null>
+): number {
+  const valid = waIds.filter((id): id is string => Boolean(id));
+  if (valid.length === 0) return 0;
+  const stmt = db.prepare(
+    `DELETE FROM messages WHERE chat_id = ? AND wa_message_id = ?`
+  );
+  let deleted = 0;
+  for (const id of valid) {
+    deleted += stmt.run(chatId, id).changes;
+  }
+  return deleted;
+}
+
 export function pruneOldData(
   db: AppDatabase,
   options: {

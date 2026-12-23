@@ -29,6 +29,20 @@ import { fetchBtcMarketSnapshot } from './btc.js';
 import { searchWebWithGemini } from './search.js';
 import { summarizeGroupChat } from './group-summary.js';
 import { sendBtcChart, sendFinanceChart } from './charts.js';
+import { fetchGroupRoster } from './groups.js';
+import { sendVoiceNoteReply } from './tts.js';
+import { normalizeRecipientJid, searchContacts } from './secretary.js';
+import {
+  cancelScheduledMessage,
+  listScheduledMessages,
+} from '../db/scheduled-messages.js';
+import { getLatestGroupPoll, getPollById, getPollVotes } from '../db/polls.js';
+import {
+  createGroupVotingPoll,
+  sendOutboundMessageApprovalPoll,
+  sendResetApprovalPoll,
+  summarizePollTally,
+} from '../handlers/polls.js';
 import type { GowaClient } from '../whatsapp/client.js';
 import type { AssistantContext } from './ai.js';
 
@@ -406,6 +420,156 @@ export const TOOL_DECLARATIONS: FunctionDeclaration[] = [
     },
   },
   {
+    name: 'create_poll',
+    description:
+      'Buat dan kirim WhatsApp Poll interaktif (voting) ke chat atau grup ini. Gunakan saat user minta buat poll, voting, atau pilihan interaktif.',
+    parametersJsonSchema: {
+      type: 'object',
+      properties: {
+        question: {
+          type: 'string',
+          description: 'Pertanyaan atau judul poll.',
+        },
+        options: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Daftar pilihan poll (minimal 2, maksimal 12 pilihan berbeda).',
+        },
+        max_answer: {
+          type: 'number',
+          description: 'Jumlah maksimal pilihan per orang (1 untuk pilih satu, default 1).',
+        },
+      },
+      required: ['question', 'options'],
+    },
+  },
+  {
+    name: 'get_poll_results',
+    description:
+      'Ambil hasil suara (tally & daftar pemilih beserta nomor WA) dari poll terakhir di chat/grup ini.',
+    parametersJsonSchema: {
+      type: 'object',
+      properties: {
+        poll_wa_id: {
+          type: 'string',
+          description: 'Opsional ID pesan poll tertentu. Kosongkan untuk poll terakhir.',
+        },
+      },
+    },
+  },
+  {
+    name: 'request_reset_transactions_poll',
+    description:
+      'Kirim Poll Konfirmasi 1-tap sebelum menghapus seluruh transaksi keuangan hari ini atau semua periode di chat ini.',
+    parametersJsonSchema: {
+      type: 'object',
+      properties: {
+        scope: {
+          type: 'string',
+          enum: ['today', 'all'],
+          description: 'today untuk hapus transaksi hari ini saja, all untuk semua periode.',
+        },
+      },
+      required: ['scope'],
+    },
+  },
+  {
+    name: 'get_group_members',
+    description:
+      'Ambil daftar anggota grup WhatsApp saat ini (nama, nomor telepon, dan format @mention) dari GOWA. Gunakan saat split bill, menagih patungan, atau ingin men-tag (@mention) anggota grup.',
+    parametersJsonSchema: {
+      type: 'object',
+      properties: {},
+    },
+  },
+  {
+    name: 'send_voice_note',
+    description:
+      'Ubah teks bahasa Indonesia menjadi suara (Gemini TTS) dan kirim sebagai Voice Note (PTT) ke chat ini. Gunakan saat user minta dibacakan atau minta balasan Voice Note.',
+    parametersJsonSchema: {
+      type: 'object',
+      properties: {
+        spoken_text: {
+          type: 'string',
+          description:
+            'Naskah lisan bahasa Indonesia yang natural, ramah, tanpa markdown/URL (maksimal ~120 kata).',
+        },
+      },
+      required: ['spoken_text'],
+    },
+  },
+  {
+    name: 'search_contacts',
+    description:
+      'Cari kontak WhatsApp pemilik akun berdasarkan nama atau nomor telepon (khusus Personal Chat).',
+    parametersJsonSchema: {
+      type: 'object',
+      properties: {
+        query: {
+          type: 'string',
+          description: 'Nama atau potongan nomor telepon kontak yang dicari.',
+        },
+      },
+      required: ['query'],
+    },
+  },
+  {
+    name: 'request_outbound_message_poll',
+    description:
+      'Siapkan pengiriman atau penjadwalan pesan WhatsApp ke kontak/nomor lain melalui Poll Konfirmasi 1-tap (khusus Personal Chat). Pesan baru dikirim setelah user menyetujui Poll.',
+    parametersJsonSchema: {
+      type: 'object',
+      properties: {
+        recipient_jid_or_phone: {
+          type: 'string',
+          description: 'Nomor telepon (mis. 628123456789) atau JID tujuan.',
+        },
+        recipient_label: {
+          type: 'string',
+          description: 'Nama tampilan kontak tujuan, misal "Pak Budi".',
+        },
+        message: {
+          type: 'string',
+          description: 'Isi pesan WhatsApp yang akan dikirim.',
+        },
+        delay_minutes: {
+          type: 'number',
+          description: 'Opsional tunda pengiriman N menit dari sekarang. Kosongkan jika kirim segera atau pakai send_at_local.',
+        },
+        send_at_local: {
+          type: 'string',
+          description: 'Opsional jadwal kirim format "YYYY-MM-DD HH:mm" sesuai timezone bot.',
+        },
+      },
+      required: ['recipient_jid_or_phone', 'recipient_label', 'message'],
+    },
+  },
+  {
+    name: 'list_scheduled_messages',
+    description: 'Lihat daftar pesan keluar terjadwal (khusus Personal Chat).',
+    parametersJsonSchema: {
+      type: 'object',
+      properties: {
+        status: {
+          type: 'string',
+          enum: ['pending', 'sent', 'cancelled', 'all'],
+          description: 'Default pending.',
+        },
+      },
+    },
+  },
+  {
+    name: 'cancel_scheduled_message',
+    description: 'Batalkan pesan keluar terjadwal berdasarkan ID (khusus Personal Chat).',
+    parametersJsonSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'number', description: 'ID pesan terjadwal.' },
+      },
+      required: ['id'],
+    },
+  },
+  {
     name: 'update_subscription',
     description:
       'Aktifkan atau nonaktifkan jadwal otomatis (analisa BTC tiap 3 jam, laporan keuangan harian 23:00, pengingat tagihan) untuk chat ini.',
@@ -429,6 +593,8 @@ export interface ToolRuntimeDeps {
   gowa: GowaClient;
   model: string;
   timeZone: string;
+  ttsModel?: string;
+  ttsVoice?: string;
 }
 
 export async function executeAssistantTool(
@@ -460,6 +626,7 @@ export async function executeAssistantTool(
             ? args.occurred_date
             : today,
       });
+      ctx.onEntityCreated?.({ entityType: 'transaction', entityId: tx.id });
       return { success: true, transaction: tx };
     }
 
@@ -525,6 +692,7 @@ export async function executeAssistantTool(
             : 3,
         notes: typeof args.notes === 'string' ? args.notes : null,
       });
+      ctx.onEntityCreated?.({ entityType: 'bill', entityId: bill.id });
       return { success: true, bill };
     }
 
@@ -552,6 +720,10 @@ export async function executeAssistantTool(
           category: 'Tagihan',
           description: `Pembayaran tagihan: ${res.bill.name}`,
           occurred_date: today,
+        });
+        ctx.onEntityCreated?.({
+          entityType: 'transaction',
+          entityId: loggedExpense.id,
         });
       }
       return {
@@ -668,6 +840,11 @@ export async function executeAssistantTool(
         remind_at: remindAtUtc,
         recurrence,
       });
+      ctx.onEntityCreated?.({
+        entityType: 'reminder',
+        entityId: reminder.id,
+        meta: reminder.message,
+      });
       return {
         success: true,
         reminder,
@@ -766,6 +943,189 @@ export async function executeAssistantTool(
         totalExpense: res.totalExpense,
         totalIncome: res.totalIncome,
       };
+    }
+
+    case 'create_poll': {
+      const optionsRaw = Array.isArray(args.options)
+        ? args.options.map((o) => String(o))
+        : [];
+      const poll = await createGroupVotingPoll(db, gowa, {
+        chatId: ctx.chatId,
+        question: String(args.question ?? ''),
+        options: optionsRaw,
+        maxAnswer: typeof args.max_answer === 'number' ? args.max_answer : 1,
+      });
+      return {
+        success: true,
+        poll_wa_id: poll.poll_wa_id,
+        question: poll.question,
+        options: poll.options,
+      };
+    }
+
+    case 'get_poll_results': {
+      const poll =
+        typeof args.poll_wa_id === 'string' && args.poll_wa_id.trim()
+          ? getPollById(db, ctx.chatId, args.poll_wa_id.trim())
+          : getLatestGroupPoll(db, ctx.chatId);
+      if (!poll) {
+        return {
+          success: false,
+          message: 'Belum ada poll voting yang tercatat di chat ini.',
+        };
+      }
+      const votes = getPollVotes(db, ctx.chatId, poll.poll_wa_id);
+      const summary = summarizePollTally(poll, votes);
+      return {
+        success: true,
+        poll_wa_id: poll.poll_wa_id,
+        question: poll.question,
+        totalVoters: summary.totalVoters,
+        tally: summary.tally,
+      };
+    }
+
+    case 'request_reset_transactions_poll': {
+      const scope = args.scope === 'all' ? 'all' : 'today';
+      const pollId = await sendResetApprovalPoll(db, gowa, ctx.chatId, scope);
+      return {
+        success: true,
+        poll_wa_id: pollId,
+        scope,
+        note: 'Poll konfirmasi sudah dikirim, minta user tap opsi persetujuan.',
+      };
+    }
+
+    case 'get_group_members': {
+      if (!ctx.isGroup) {
+        return {
+          success: false,
+          error: 'Daftar anggota grup hanya tersedia di dalam grup WhatsApp.',
+        };
+      }
+      const members = await fetchGroupRoster(db, gowa, ctx.chatId);
+      return {
+        success: true,
+        count: members.length,
+        members,
+      };
+    }
+
+    case 'send_voice_note': {
+      const spokenText = String(args.spoken_text ?? '').trim();
+      if (!spokenText) {
+        return { error: 'spoken_text tidak boleh kosong.' };
+      }
+      const sent = await sendVoiceNoteReply(ai, gowa, {
+        chatId: ctx.chatId,
+        spokenText,
+        ttsModel: deps.ttsModel ?? 'gemini-2.5-flash-preview-tts',
+        voiceName: deps.ttsVoice ?? 'Kore',
+      });
+      return {
+        success: true,
+        sent: true,
+        pttUsed: sent.pttUsed,
+        messageId: sent.messageId,
+      };
+    }
+
+    case 'search_contacts': {
+      if (ctx.isGroup) {
+        return {
+          success: false,
+          error: 'Pencarian kontak pribadi hanya diizinkan di Personal Chat.',
+        };
+      }
+      const contacts = await searchContacts(gowa, String(args.query ?? ''), 10);
+      return { success: true, count: contacts.length, contacts };
+    }
+
+    case 'request_outbound_message_poll': {
+      if (ctx.isGroup) {
+        return {
+          success: false,
+          error: 'Pengiriman pesan ke kontak lain hanya diizinkan dari Personal Chat.',
+        };
+      }
+      const targetJid = normalizeRecipientJid(
+        String(args.recipient_jid_or_phone ?? '')
+      );
+      if (!targetJid) {
+        return {
+          error:
+            'Nomor/JID tujuan tidak valid. Gunakan nomor internasional seperti 628123456789 atau panggil search_contacts dulu.',
+        };
+      }
+      const outMsg = String(args.message ?? '').trim();
+      if (!outMsg) {
+        return { error: 'Isi pesan tidak boleh kosong.' };
+      }
+
+      let sendAtUtc: string | null = null;
+      if (
+        typeof args.delay_minutes === 'number' &&
+        Number.isFinite(args.delay_minutes) &&
+        args.delay_minutes > 0
+      ) {
+        sendAtUtc = new Date(Date.now() + args.delay_minutes * 60_000).toISOString();
+      } else if (
+        typeof args.send_at_local === 'string' &&
+        args.send_at_local.trim()
+      ) {
+        sendAtUtc = localDateTimeToUtcIso(args.send_at_local, timeZone);
+      }
+
+      const pollId = await sendOutboundMessageApprovalPoll(db, gowa, {
+        requesterChatId: ctx.chatId,
+        targetJid,
+        targetLabel: String(args.recipient_label ?? targetJid).trim() || targetJid,
+        message: outMsg,
+        sendAtUtc,
+        timeZone,
+      });
+
+      return {
+        success: true,
+        poll_wa_id: pollId,
+        targetJid,
+        scheduledLocal: sendAtUtc
+          ? formatUtcIsoToLocal(sendAtUtc, timeZone)
+          : 'Sekarang (Segera)',
+        note: 'Poll konfirmasi sudah dikirim. Minta user tap persetujuan pada Poll tersebut.',
+      };
+    }
+
+    case 'list_scheduled_messages': {
+      if (ctx.isGroup) {
+        return {
+          success: false,
+          error: 'Daftar pesan terjadwal hanya tersedia di Personal Chat.',
+        };
+      }
+      const status =
+        args.status === 'sent' ||
+        args.status === 'cancelled' ||
+        args.status === 'all'
+          ? args.status
+          : 'pending';
+      const items = listScheduledMessages(db, ctx.chatId, status).map((m) => ({
+        ...m,
+        scheduledLocal: formatUtcIsoToLocal(m.send_at, timeZone),
+      }));
+      return { success: true, items };
+    }
+
+    case 'cancel_scheduled_message': {
+      if (ctx.isGroup) {
+        return {
+          success: false,
+          error: 'Pembatalan pesan terjadwal hanya tersedia di Personal Chat.',
+        };
+      }
+      const id = Number(args.id);
+      const cancelled = cancelScheduledMessage(db, ctx.chatId, id);
+      return { success: cancelled, id };
     }
 
     case 'update_subscription': {

@@ -1,4 +1,5 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
+import type { GowaMessagePayload } from './types.js';
 
 export function computeWebhookSignature(
   rawBody: string | Buffer,
@@ -34,4 +35,22 @@ export function extractPhoneFromJid(jid: string | undefined): string {
   const atIdx = normalized.indexOf('@');
   const user = atIdx >= 0 ? normalized.slice(0, atIdx) : normalized;
   return user.replace(/\D/g, '');
+}
+
+export function resolveSenderName(
+  payload: Pick<
+    GowaMessagePayload,
+    'sender_display_name' | 'from_name' | 'from' | 'chat_id'
+  >,
+  fallback = 'User'
+): string {
+  const senderJid =
+    payload.from ||
+    (payload.chat_id?.endsWith('@g.us') ? undefined : payload.chat_id);
+  return (
+    payload.sender_display_name?.trim() ||
+    payload.from_name?.trim() ||
+    extractPhoneFromJid(senderJid) ||
+    fallback
+  );
 }

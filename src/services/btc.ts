@@ -1,14 +1,14 @@
 import type { GoogleGenAI } from '@google/genai';
 import { formatIDR, formatUSD, getCurrentDateTimeString } from '../utils/date.js';
 
-export interface OhlcCandle {
+interface OhlcCandle {
   open: number;
   high: number;
   low: number;
   close: number;
 }
 
-export interface TimeframeSignals {
+interface TimeframeSignals {
   ema20: number | null;
   ema50: number | null;
   rsi14: number | null;
@@ -16,7 +16,7 @@ export interface TimeframeSignals {
   resistance: number | null;
 }
 
-export interface BtcMarketSnapshot {
+interface BtcMarketSnapshot {
   source: 'binance' | 'coingecko';
   priceUsd: number;
   priceIdr: number | null;
@@ -151,9 +151,17 @@ async function fetchCoinGeckoPrice(fetchImpl: typeof fetch): Promise<{
   }
 }
 
+const BTC_CACHE_TTL_MS = 45_000;
+let cachedSnapshot: { expiresAt: number; data: BtcMarketSnapshot } | null = null;
+
 export async function fetchBtcMarketSnapshot(
   fetchImpl: typeof fetch = fetch
 ): Promise<BtcMarketSnapshot> {
+  const useDefaultCache = fetchImpl === fetch;
+  if (useDefaultCache && cachedSnapshot && Date.now() < cachedSnapshot.expiresAt) {
+    return cachedSnapshot.data;
+  }
+
   const fetchedAt = new Date().toISOString();
 
   // Primary: Binance public API
@@ -180,7 +188,7 @@ export async function fetchBtcMarketSnapshot(
     const candles1h = parseBinanceKlines(klines1hRaw);
     const candles4h = parseBinanceKlines(klines4hRaw);
 
-    return {
+    const snap: BtcMarketSnapshot = {
       source: 'binance',
       priceUsd,
       priceIdr: cgPrice?.idr ?? null,
@@ -198,6 +206,10 @@ export async function fetchBtcMarketSnapshot(
       tf4h: candles4h.length > 0 ? computeSignals(candles4h) : null,
       fetchedAt,
     };
+    if (useDefaultCache) {
+      cachedSnapshot = { expiresAt: Date.now() + BTC_CACHE_TTL_MS, data: snap };
+    }
+    return snap;
   } catch {
     // Fallback: CoinGecko
   }
@@ -225,7 +237,7 @@ export async function fetchBtcMarketSnapshot(
     // OHLC is optional when falling back to CoinGecko
   }
 
-  return {
+  const fallbackSnap: BtcMarketSnapshot = {
     source: 'coingecko',
     priceUsd: cgPrice.usd,
     priceIdr: cgPrice.idr,
@@ -237,6 +249,10 @@ export async function fetchBtcMarketSnapshot(
     tf4h,
     fetchedAt,
   };
+  if (useDefaultCache) {
+    cachedSnapshot = { expiresAt: Date.now() + BTC_CACHE_TTL_MS, data: fallbackSnap };
+  }
+  return fallbackSnap;
 }
 
 function fmtNum(val: number | null, digits = 2): string {
@@ -257,7 +273,7 @@ function formatSignalsSummary(label: string, s: TimeframeSignals | null): string
   ].join('\n');
 }
 
-export function formatRawBtcSnapshot(
+function formatRawBtcSnapshot(
   snapshot: BtcMarketSnapshot,
   timeZone: string
 ): string {

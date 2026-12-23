@@ -10,7 +10,7 @@ export function getTodayDate(timeZone: string, now: Date = new Date()): string {
   }).format(now);
 }
 
-export function getTimeZoneOffsetMs(date: Date, timeZone: string): number {
+function getTimeZoneOffsetMs(date: Date, timeZone: string): number {
   const parts = new Intl.DateTimeFormat('en-GB', {
     timeZone,
     year: 'numeric',
@@ -138,7 +138,7 @@ function daysInMonth(year: number, month: number): number {
   return new Date(Date.UTC(year, month, 0)).getUTCDate();
 }
 
-export function addDays(dateStr: string, days: number): string {
+function addDays(dateStr: string, days: number): string {
   const { year, month, day } = parseIsoDate(dateStr);
   const d = new Date(Date.UTC(year, month - 1, day + days));
   return formatIsoDate(d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate());
@@ -178,9 +178,9 @@ export function getMonthStart(dateStr: string): string {
   return formatIsoDate(year, month, 1);
 }
 
-export type PeriodPreset = 'today' | 'week' | 'month' | 'all';
+type PeriodPreset = 'today' | 'week' | 'month' | 'all';
 
-export interface ResolvedPeriodRange {
+interface ResolvedPeriodRange {
   preset: PeriodPreset;
   startDate?: string;
   endDate?: string;

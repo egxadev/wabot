@@ -6,6 +6,7 @@ import {
   type SubscriptionFeature,
 } from '../db/chats.js';
 import { addTransaction } from '../db/transactions.js';
+import type { CreatedEntity } from '../db/message-actions.js';
 import { listBills, markBillPaid } from '../db/bills.js';
 import { deleteMemory, listMemories } from '../db/memories.js';
 import { deleteReminder, listReminders } from '../db/reminders.js';
@@ -33,6 +34,23 @@ import {
 import { formatWebSearchReply, searchWebWithGemini } from '../services/search.js';
 import { summarizeGroupChat } from '../services/group-summary.js';
 import { sendBtcChart, sendFinanceChart } from '../services/charts.js';
+import { fetchGroupRoster, formatGroupRoster } from '../services/groups.js';
+import { answerWithVoiceNote } from '../services/tts.js';
+import {
+  formatContactsSearchResult,
+  formatScheduledMessagesList,
+  searchContacts,
+} from '../services/secretary.js';
+import {
+  cancelScheduledMessage,
+  listScheduledMessages,
+} from '../db/scheduled-messages.js';
+import {
+  createGroupVotingPoll,
+  getLatestGroupPollReport,
+  sendQuickMenuPoll,
+  sendResetApprovalPoll,
+} from './polls.js';
 import type { GowaClient } from '../whatsapp/client.js';
 
 export interface CommandContext {
@@ -40,6 +58,8 @@ export interface CommandContext {
   ai: GoogleGenAI;
   gowa: GowaClient;
   model: string;
+  ttsModel?: string;
+  ttsVoice?: string;
   timeZone: string;
   billReminderHour: number;
   chatId: string;
@@ -47,6 +67,8 @@ export interface CommandContext {
   senderJid: string;
   senderName: string;
   text: string;
+  replyToMessageId?: string;
+  onEntityCreated?: (entity: CreatedEntity) => void;
 }
 
 const HELP_TEXT = [
@@ -54,17 +76,25 @@ const HELP_TEXT = [
   '',
   '*Perintah Cepat:*',
   '• `/help` — Tampilkan panduan ini',
+  '• `/menu` — Buka Menu Cepat Interaktif (1-tap Poll)',
+  '• `/suara <pertanyaan>` — Jawab dengan Voice Note (PTT)',
   '• `/btc` — Analisa market Bitcoin (BTC) terbaru',
   '• `/chart <btc|keuangan> [hari|minggu|bulan]` — Kirim grafik visual',
   '• `/cari <pertanyaan>` — Cari berita & info real-time (Google Search)',
   '• `/rangkum [jam]` — Rangkum obrolan grup terakhir (khusus grup)',
+  '• `/poll <Tanya> | <Opsi 1> | <Opsi 2> ...` — Buat poll voting',
+  '• `/hasilpoll` — Lihat rekap suara poll terakhir',
+  '• `/anggota` — Lihat daftar anggota grup (khusus grup)',
   '• `/catat <masuk|keluar> <nominal> <deskripsi>`',
   '  Contoh: `/catat keluar 35rb makan siang`',
   '• `/rekap [hari|minggu|bulan]` — Laporan keuangan',
   '• `/export [hari|minggu|bulan|semua]` — Export CSV ke Excel',
+  '• `/reset [hari|semua]` — Hapus transaksi (dengan Poll Konfirmasi)',
   '• `/tagihan` — Daftar tagihan belum dibayar',
   '• `/bayar <id>` — Tandai tagihan sudah dibayar',
   '• `/ingatkan [hapus <id>]` — Daftar / hapus pengingat dinamis',
+  '• `/kontak <nama>` — Cari kontak WhatsApp (khusus personal)',
+  '• `/jadwalpesan [hapus <id>]` — Pesan keluar terjadwal (khusus personal)',
   '• `/alert [BTC diatas|dibawah <usd> | hapus <id>]` — Price alert crypto',
   '• `/memori [hapus <key>]` — Lihat / hapus memori & budget tersimpan',
   '• `/subscribe <btc|report|tagihan|all>` — Aktifkan jadwal otomatis',
@@ -79,6 +109,12 @@ const HELP_TEXT = [
   '• _"Ingetin 30 menit lagi matiin kompor"_',
   '• _"Kabari kalau BTC tembus 100000 atau turun di bawah 85000"_',
   '• _"Export laporan keuangan bulan ini ke CSV"_',
+  '',
+  '*Shortcut Reaction & Edit Interaktif:*',
+  '• React `✅` pada pengingat tagihan → tandai lunas & catat pengeluaran',
+  '• React `🗑️` pada balasan transaksi/tagihan/pengingat → undo/batalkan',
+  '• React `⏰` pada notifikasi pengingat → snooze 15 menit',
+  '• Edit atau hapus pesanmu → bot otomatis mengoreksi / membatalkan',
   '',
   '_Di grup, tag bot, reply pesan bot, atau gunakan prefix `/` atau `!ai`._',
 ].join('\n');
@@ -117,6 +153,99 @@ export async function handleCommand(ctx: CommandContext): Promise<string | null>
     case '/help':
     case '/start':
       return HELP_TEXT;
+
+    case '/menu': {
+      await sendQuickMenuPoll(ctx.db, ctx.gowa, ctx.chatId);
+      return '';
+    }
+
+    case '/suara':
+    case '/vn': {
+      const prompt = args.join(' ').trim();
+      if (!prompt) {
+        return 'Format: `/suara <pertanyaan atau teks>`\nContoh: `/suara beri semangat pagi singkat`';
+      }
+      await answerWithVoiceNote(ctx.ai, ctx.gowa, {
+        chatId: ctx.chatId,
+        prompt,
+        textModel: ctx.model,
+        ttsModel: ctx.ttsModel ?? 'gemini-2.5-flash-preview-tts',
+        voiceName: ctx.ttsVoice ?? 'Kore',
+        replyMessageId: ctx.isGroup ? ctx.replyToMessageId : undefined,
+      });
+      return '';
+    }
+
+    case '/kontak':
+    case '/contacts': {
+      if (ctx.isGroup) {
+        return 'Demi privasi, pencarian kontak pribadi hanya tersedia di Personal Chat.';
+      }
+      const q = args.join(' ').trim();
+      if (!q) {
+        return 'Format: `/kontak <nama atau nomor>`\nContoh: `/kontak Budi`';
+      }
+      const found = await searchContacts(ctx.gowa, q, 15);
+      return formatContactsSearchResult(found, q);
+    }
+
+    case '/jadwalpesan':
+    case '/outbox': {
+      if (ctx.isGroup) {
+        return 'Manajemen pesan keluar terjadwal hanya tersedia di Personal Chat.';
+      }
+      if ((args[0] ?? '').toLowerCase() === 'hapus' || (args[0] ?? '').toLowerCase() === 'delete') {
+        const id = Number.parseInt(args[1] ?? '', 10);
+        if (!Number.isInteger(id) || id <= 0) {
+          return 'Format: `/jadwalpesan hapus <id>`\nLihat ID dengan `/jadwalpesan`.';
+        }
+        const ok = cancelScheduledMessage(ctx.db, ctx.chatId, id);
+        return ok
+          ? `✅ Pesan terjadwal #${id} dibatalkan.`
+          : `Pesan terjadwal #${id} tidak ditemukan atau sudah terkirim.`;
+      }
+      const items = listScheduledMessages(ctx.db, ctx.chatId, 'pending');
+      return formatScheduledMessagesList(items, ctx.timeZone);
+    }
+
+    case '/poll': {
+      const rest = trimmed.slice(rawCmd.length).trim();
+      const parts = rest
+        .split('|')
+        .map((p) => p.trim())
+        .filter((p) => p.length > 0);
+      if (parts.length < 3) {
+        return 'Format: `/poll Pertanyaan | Opsi 1 | Opsi 2 [| Opsi 3 ...]`\nContoh: `/poll Makan siang apa? | Nasi Padang | Bakso | Sushi`';
+      }
+      const [question, ...options] = parts;
+      await createGroupVotingPoll(ctx.db, ctx.gowa, {
+        chatId: ctx.chatId,
+        question,
+        options,
+        maxAnswer: 1,
+      });
+      return '';
+    }
+
+    case '/hasilpoll':
+    case '/pollresult':
+      return getLatestGroupPollReport(ctx.db, ctx.chatId);
+
+    case '/anggota':
+    case '/members': {
+      if (!ctx.isGroup) {
+        return 'Perintah `/anggota` hanya tersedia di dalam grup WhatsApp.';
+      }
+      const members = await fetchGroupRoster(ctx.db, ctx.gowa, ctx.chatId);
+      return formatGroupRoster(members);
+    }
+
+    case '/reset': {
+      const arg = (args[0] ?? 'hari').toLowerCase();
+      const scope = arg === 'semua' || arg === 'all' ? 'all' : 'today';
+      await sendResetApprovalPoll(ctx.db, ctx.gowa, ctx.chatId, scope);
+      return '';
+    }
 
     case '/btc':
       return generateBtcAnalysis(ctx.ai, ctx.model, ctx.timeZone);
@@ -191,9 +320,10 @@ export async function handleCommand(ctx: CommandContext): Promise<string | null>
         description,
         occurred_date: today,
       });
+      ctx.onEntityCreated?.({ entityType: 'transaction', entityId: tx.id });
 
       const label = type === 'income' ? 'Pemasukan' : 'Pengeluaran';
-      return `✅ *${label} dicatat* (#${tx.id})\n• Nominal: *${formatIDR(tx.amount)}*\n• Keterangan: ${tx.description}\n• Tanggal: ${tx.occurred_date}`;
+      return `✅ *${label} dicatat* (#${tx.id})\n• Nominal: *${formatIDR(tx.amount)}*\n• Keterangan: ${tx.description}\n• Tanggal: ${tx.occurred_date}\n_React 🗑️ untuk batalkan._`;
     }
 
     case '/rekap': {

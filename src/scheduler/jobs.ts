@@ -3,26 +3,33 @@ import type { GoogleGenAI } from '@google/genai';
 import type { AppConfig } from '../config.js';
 import type { AppDatabase } from '../db/index.js';
 import { listSubscribedChats } from '../db/chats.js';
-import { markBillReminded } from '../db/bills.js';
+import { getPendingBillsDue, markBillReminded } from '../db/bills.js';
 import {
   completeOrAdvanceReminder,
   computeNextReminderUtcIso,
   getDueReminders,
 } from '../db/reminders.js';
 import {
+  getDueScheduledMessages,
+  markScheduledMessageSent,
+  pruneOldScheduledMessages,
+} from '../db/scheduled-messages.js';
+import {
   listAllActivePriceAlerts,
   markPriceAlertTriggered,
 } from '../db/price-alerts.js';
 import { pruneOldData, saveMessage } from '../db/messages.js';
 import { pruneOldGroupLogs } from '../db/group-logs.js';
+import {
+  pruneOldMessageActions,
+  recordMessageAction,
+} from '../db/message-actions.js';
+import { pruneOldPolls } from '../db/polls.js';
 import type { GowaClient } from '../whatsapp/client.js';
 import { getCurrentHour, getTodayDate } from '../utils/date.js';
 import { generateBtcAnalysis } from '../services/btc.js';
 import { buildDailyReport } from '../services/finance.js';
-import {
-  formatBillReminderMessage,
-  getDueRemindersForChat,
-} from '../services/bills.js';
+import { formatBillReminderMessage } from '../services/bills.js';
 import {
   fetchSpotPrices,
   formatFiredReminder,
@@ -44,7 +51,10 @@ export function startScheduler(deps: SchedulerDependencies): {
   const tasks: ScheduledTask[] = [];
   const cronOpts = { timezone: config.timezone };
 
-  const sendAndRecord = async (chatId: string, message: string): Promise<void> => {
+  const sendAndRecord = async (
+    chatId: string,
+    message: string
+  ): Promise<string | undefined> => {
     const sent = await gowa.sendMessage({ phone: chatId, message });
     saveMessage(db, {
       chat_id: chatId,
@@ -54,6 +64,7 @@ export function startScheduler(deps: SchedulerDependencies): {
       content: message,
       is_broadcast: true,
     });
+    return sent.messageId;
   };
 
   // 1. BTC Market Analysis every 3 hours
@@ -142,11 +153,21 @@ export function startScheduler(deps: SchedulerDependencies): {
           let sentCount = 0;
           for (const chatId of targets) {
             try {
-              const dueBills = getDueRemindersForChat(db, chatId, today);
+              const dueBills = getPendingBillsDue(db, chatId, today);
               if (dueBills.length === 0) continue;
 
               const message = formatBillReminderMessage(dueBills, today);
-              await sendAndRecord(chatId, message);
+              const sentId = await sendAndRecord(chatId, message);
+              if (sentId) {
+                for (const bill of dueBills) {
+                  recordMessageAction(db, {
+                    chat_id: chatId,
+                    bot_wa_id: sentId,
+                    entity_type: 'bill_reminder',
+                    entity_id: bill.id,
+                  });
+                }
+              }
               markBillReminded(
                 db,
                 chatId,
@@ -165,49 +186,88 @@ export function startScheduler(deps: SchedulerDependencies): {
     )
   );
 
-  // 4. Dynamic user reminders (checked every minute; indexed SQLite lookup)
-  let reminderTickRunning = false;
+  // 4. Unified minute tick: dynamic user reminders + scheduled outbound messages
+  let minuteTickRunning = false;
   tasks.push(
     cron.schedule(
       '* * * * *',
       () => {
-        if (reminderTickRunning) return;
-        reminderTickRunning = true;
+        if (minuteTickRunning) return;
+        minuteTickRunning = true;
         void (async () => {
           try {
             const nowUtcIso = new Date().toISOString();
-            const due = getDueReminders(db, nowUtcIso);
-            if (due.length === 0) return;
 
-            console.log(`[scheduler:reminders] Firing ${due.length} due reminder(s)`);
-            for (const reminder of due) {
-              try {
-                const nextRemindAt = computeNextReminderUtcIso(
-                  reminder,
-                  config.timezone,
-                  nowUtcIso
-                );
-                const message = formatFiredReminder(
-                  reminder,
-                  nextRemindAt,
-                  config.timezone
-                );
-                await sendAndRecord(reminder.chat_id, message);
-                completeOrAdvanceReminder(
-                  db,
-                  reminder,
-                  config.timezone,
-                  nowUtcIso
-                );
-              } catch (err) {
-                console.error(
-                  `[scheduler:reminders] Failed firing reminder #${reminder.id}:`,
-                  err
-                );
+            const due = getDueReminders(db, nowUtcIso);
+            if (due.length > 0) {
+              console.log(`[scheduler:reminders] Firing ${due.length} due reminder(s)`);
+              for (const reminder of due) {
+                try {
+                  const nextRemindAt = computeNextReminderUtcIso(
+                    reminder,
+                    config.timezone,
+                    nowUtcIso
+                  );
+                  const message = formatFiredReminder(
+                    reminder,
+                    nextRemindAt,
+                    config.timezone
+                  );
+                  const sentId = await sendAndRecord(reminder.chat_id, message);
+                  if (sentId) {
+                    recordMessageAction(db, {
+                      chat_id: reminder.chat_id,
+                      bot_wa_id: sentId,
+                      entity_type: 'fired_reminder',
+                      entity_id: reminder.id,
+                      meta: reminder.message,
+                    });
+                  }
+                  completeOrAdvanceReminder(
+                    db,
+                    reminder,
+                    config.timezone,
+                    nowUtcIso
+                  );
+                } catch (err) {
+                  console.error(
+                    `[scheduler:reminders] Failed firing reminder #${reminder.id}:`,
+                    err
+                  );
+                }
+              }
+            }
+
+            const dueOutbound = getDueScheduledMessages(db, nowUtcIso);
+            if (dueOutbound.length > 0) {
+              console.log(
+                `[scheduler:outbound] Sending ${dueOutbound.length} due scheduled message(s)`
+              );
+              for (const item of dueOutbound) {
+                try {
+                  await gowa.sendMessage({
+                    phone: item.target_jid,
+                    message: item.message,
+                  });
+                  markScheduledMessageSent(db, item.id);
+                  const preview =
+                    item.message.length > 80
+                      ? `${item.message.slice(0, 80)}...`
+                      : item.message;
+                  await sendAndRecord(
+                    item.requester_chat_id,
+                    `📨 *Pesan Terjadwal Terkirim* (#${item.id})\n• Tujuan: *${item.target_label}*\n• Isi: _"${preview}"_`
+                  );
+                } catch (err) {
+                  console.error(
+                    `[scheduler:outbound] Failed sending scheduled message #${item.id}:`,
+                    err
+                  );
+                }
               }
             }
           } finally {
-            reminderTickRunning = false;
+            minuteTickRunning = false;
           }
         })();
       },
@@ -274,8 +334,11 @@ export function startScheduler(deps: SchedulerDependencies): {
         try {
           const res = pruneOldData(db);
           const deletedGroupLogs = pruneOldGroupLogs(db);
+          const deletedActions = pruneOldMessageActions(db);
+          const deletedPolls = pruneOldPolls(db);
+          const deletedScheduled = pruneOldScheduledMessages(db);
           console.log(
-            `[scheduler:cleanup] Pruned webhooks=${res.deletedWebhooks} messages=${res.deletedMessages} groupLogs=${deletedGroupLogs}`
+            `[scheduler:cleanup] Pruned webhooks=${res.deletedWebhooks} messages=${res.deletedMessages} groupLogs=${deletedGroupLogs} actions=${deletedActions} polls=${deletedPolls} scheduled=${deletedScheduled}`
           );
         } catch (err) {
           console.error('[scheduler:cleanup] Failed pruning old data:', err);

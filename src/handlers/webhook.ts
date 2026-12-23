@@ -3,15 +3,26 @@ import type { GoogleGenAI } from '@google/genai';
 import type { AppConfig } from '../config.js';
 import type { AppDatabase } from '../db/index.js';
 import {
+  deleteMessagesByWaIds,
   isBotMessageId,
   isWebhookProcessed,
   markWebhookProcessed,
   saveMessage,
 } from '../db/messages.js';
+import {
+  deleteActionsByBotMessageId,
+  deleteActionsByUserMessageId,
+  getActionsByUserMessageId,
+  getBotReplyForUserMessage,
+  recordBotReplyPair,
+  recordMessageAction,
+  type CreatedEntity,
+} from '../db/message-actions.js';
 import { logGroupMessage } from '../db/group-logs.js';
 import {
   DEFAULT_MAX_MEDIA_BYTES,
   inferMimeTypeFromPath,
+  MAX_WHATSAPP_TEXT_LENGTH,
   normalizeMimeType,
   type GowaClient,
 } from '../whatsapp/client.js';
@@ -23,14 +34,23 @@ import type {
 import {
   extractPhoneFromJid,
   normalizeJid,
+  resolveSenderName,
   verifyWebhookSignature,
 } from '../whatsapp/signature.js';
 import type { AssistantMedia, AssistantService } from '../services/ai.js';
 import { handleCommand } from './commands.js';
+import {
+  getInitialProgressLabel,
+  getToolProgressLabel,
+  handleReactionEvent,
+  handleRevokedEvent,
+  rollbackEntities,
+} from './interactive.js';
+import { handlePollVoteEvent } from './polls.js';
 
 export type SupportedMediaKind = 'image' | 'audio' | 'document';
 
-export interface MediaDescriptor {
+interface MediaDescriptor {
   kind: SupportedMediaKind;
   mimeType?: string;
   fileName?: string;
@@ -91,7 +111,7 @@ function readMediaObject(
   };
 }
 
-export function extractSupportedMedia(
+function extractSupportedMedia(
   payload: GowaMessagePayload
 ): { media: MediaDescriptor; caption: string } | null {
   const mediaType = (payload.media_type ?? '').trim().toLowerCase();
@@ -156,6 +176,18 @@ function previewText(text: string, maxLen = 80): string {
   return `${collapsed.slice(0, maxLen)}...`;
 }
 
+function stripBotPrefix(
+  text: string,
+  rawPrefix: string
+): { matched: boolean; stripped: string } {
+  const prefix = rawPrefix.trim();
+  if (!prefix) return { matched: false, stripped: text };
+  const escapedPrefix = prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const prefixRegex = new RegExp(`^${escapedPrefix}(?:\\s+|$)`, 'i');
+  if (!prefixRegex.test(text)) return { matched: false, stripped: text };
+  return { matched: true, stripped: text.replace(prefixRegex, '').trim() };
+}
+
 export function shouldProcessMessage(
   payload: GowaMessagePayload,
   opts: ShouldProcessOptions
@@ -182,16 +214,6 @@ export function shouldProcessMessage(
     return { shouldProcess: false, isGroup, cleanedText: '', reason: 'not_in_allowed_chats' };
   }
 
-  const prefix = opts.botPrefix.trim();
-  const stripBotPrefix = (text: string): { matched: boolean; stripped: string } => {
-    if (!prefix) return { matched: false, stripped: text };
-    const escapedPrefix = prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const prefixRegex = new RegExp(`^${escapedPrefix}(?:\\s+|$)`, 'i');
-    if (!prefixRegex.test(text)) return { matched: false, stripped: text };
-    const stripped = text.replace(prefixRegex, '').trim();
-    return { matched: true, stripped };
-  };
-
   const fallbackPrompt = media
     ? DEFAULT_MEDIA_PROMPTS[media.kind]
     : 'Halo, ada yang bisa dibantu?';
@@ -207,7 +229,7 @@ export function shouldProcessMessage(
         media,
       };
     }
-    const prefixed = stripBotPrefix(rawBody);
+    const prefixed = stripBotPrefix(rawBody, opts.botPrefix);
     return {
       shouldProcess: true,
       isGroup: false,
@@ -228,7 +250,7 @@ export function shouldProcessMessage(
     };
   }
 
-  const groupPrefixed = stripBotPrefix(rawBody);
+  const groupPrefixed = stripBotPrefix(rawBody, opts.botPrefix);
   if (groupPrefixed.matched) {
     return {
       shouldProcess: true,
@@ -306,27 +328,68 @@ function formatStoredUserContent(
   return `[${label}] ${cleanedText}`;
 }
 
+interface ProcessMessageOptions {
+  targetUserWaId?: string;
+  existingBotWaId?: string;
+  isEdited?: boolean;
+}
+
 async function processIncomingMessage(
   deps: WebhookDependencies,
   payload: GowaMessagePayload,
   isGroup: boolean,
   cleanedText: string,
-  media?: MediaDescriptor
+  media?: MediaDescriptor,
+  options: ProcessMessageOptions = {}
 ): Promise<void> {
   const { db, gowa, ai, assistant, config } = deps;
   const chatId = payload.chat_id;
+  const targetUserWaId = options.targetUserWaId || payload.id;
   const senderJid = payload.from || chatId;
-  const senderName =
-    payload.sender_display_name?.trim() ||
-    payload.from_name?.trim() ||
-    extractPhoneFromJid(senderJid) ||
-    'User';
+  const senderName = resolveSenderName(payload);
 
   const startedAt = Date.now();
   await Promise.all([
+    gowa.markMessageAsRead(chatId, targetUserWaId),
     gowa.sendChatPresence(chatId, 'start'),
-    gowa.sendReaction(chatId, payload.id, '⏳'),
+    gowa.sendReaction(chatId, targetUserWaId, '⏳'),
   ]);
+
+  let progressMessageId: string | undefined = options.existingBotWaId;
+  const initialProgress = getInitialProgressLabel(cleanedText, media?.kind);
+  if (initialProgress) {
+    if (progressMessageId) {
+      const updated = await gowa.updateMessage(chatId, progressMessageId, initialProgress);
+      if (!updated) {
+        progressMessageId = undefined;
+      }
+    } else {
+      try {
+        const placeholder = await gowa.sendMessage({
+          phone: chatId,
+          message: initialProgress,
+          reply_message_id: isGroup ? targetUserWaId : undefined,
+        });
+        progressMessageId = placeholder.messageId;
+      } catch (err) {
+        console.warn('[webhook] Failed sending initial progress bubble:', err);
+      }
+    }
+  }
+
+  let lastProgressEditAt = Date.now();
+  const updateProgress = async (statusText: string | null) => {
+    if (!statusText || !progressMessageId) return;
+    const now = Date.now();
+    if (now - lastProgressEditAt < 1200) return;
+    lastProgressEditAt = now;
+    await gowa.updateMessage(chatId, progressMessageId, statusText);
+  };
+
+  const createdEntities: CreatedEntity[] = [];
+  const onEntityCreated = (entity: CreatedEntity) => {
+    createdEntities.push(entity);
+  };
 
   let succeeded = false;
   try {
@@ -339,6 +402,8 @@ async function processIncomingMessage(
         ai,
         gowa,
         model: config.geminiModel,
+        ttsModel: config.geminiTtsModel,
+        ttsVoice: config.geminiTtsVoice,
         timeZone: config.timezone,
         billReminderHour: config.billReminderHour,
         chatId,
@@ -346,6 +411,8 @@ async function processIncomingMessage(
         senderJid,
         senderName,
         text: cleanedText,
+        replyToMessageId: targetUserWaId,
+        onEntityCreated,
       });
     }
 
@@ -356,7 +423,7 @@ async function processIncomingMessage(
           throw new Error('Ukuran file terlalu besar (maksimal 15 MB).');
         }
         const downloaded = await gowa.downloadMedia({
-          messageId: payload.id,
+          messageId: targetUserWaId,
           chatId,
           fallbackPath: media.fallbackPath,
           expectedMimeType: media.mimeType,
@@ -378,7 +445,7 @@ async function processIncomingMessage(
       }
 
       console.log(
-        `[webhook] Handling id=${payload.id} chat=${chatId} via=${via}${assistantMedia ? ` mime=${assistantMedia.mimeType}` : ''}`
+        `[webhook] Handling id=${targetUserWaId} chat=${chatId} via=${via}${options.isEdited ? ' (edited)' : ''}${assistantMedia ? ` mime=${assistantMedia.mimeType}` : ''}`
       );
       replyText = await assistant.reply({
         chatId,
@@ -388,54 +455,117 @@ async function processIncomingMessage(
         userText: cleanedText,
         quotedBody: payload.quoted_body,
         media: assistantMedia,
+        onEntityCreated,
+        onToolStart: async (toolName) => {
+          await updateProgress(getToolProgressLabel(toolName));
+        },
       });
     } else {
-      console.log(`[webhook] Handling id=${payload.id} chat=${chatId} via=${via}`);
+      console.log(
+        `[webhook] Handling id=${targetUserWaId} chat=${chatId} via=${via}${options.isEdited ? ' (edited)' : ''}`
+      );
+    }
+
+    if (createdEntities.length > 0 && !replyText.includes('🗑️')) {
+      replyText = `${replyText}\n\n_React 🗑️ untuk batalkan._`;
+    }
+    if (options.isEdited) {
+      replyText = `${replyText}\n_(diperbarui)_`;
     }
 
     saveMessage(db, {
       chat_id: chatId,
-      wa_message_id: payload.id,
+      wa_message_id: targetUserWaId,
       role: 'user',
       sender_name: senderName,
       content: formatStoredUserContent(cleanedText, media),
     });
 
-    const sent = await gowa.sendMessage({
-      phone: chatId,
-      message: replyText,
-      reply_message_id: isGroup ? payload.id : undefined,
-    });
+    // Commands like /menu, /poll, /reset already dispatched a native Poll directly and returned ''
+    if (replyText === '') {
+      if (progressMessageId) {
+        await gowa.revokeMessage(chatId, progressMessageId);
+      }
+      succeeded = true;
+      console.log(
+        `[webhook] Handled native poll command id=${targetUserWaId} chat=${chatId} durationMs=${Date.now() - startedAt}`
+      );
+      return;
+    }
+
+    let finalBotMessageId: string | undefined;
+    if (progressMessageId && replyText.length <= MAX_WHATSAPP_TEXT_LENGTH) {
+      const updated = await gowa.updateMessage(chatId, progressMessageId, replyText);
+      if (updated) {
+        finalBotMessageId = progressMessageId;
+      }
+    }
+
+    if (!finalBotMessageId) {
+      if (progressMessageId) {
+        await gowa.revokeMessage(chatId, progressMessageId);
+      }
+      const sent = await gowa.sendMessage({
+        phone: chatId,
+        message: replyText,
+        reply_message_id: isGroup ? targetUserWaId : undefined,
+      });
+      finalBotMessageId = sent.messageId;
+    }
 
     saveMessage(db, {
       chat_id: chatId,
-      wa_message_id: sent.messageId ?? null,
+      wa_message_id: finalBotMessageId ?? null,
       role: 'assistant',
       sender_name: 'Assistant',
       content: replyText,
     });
 
+    if (targetUserWaId && finalBotMessageId) {
+      recordBotReplyPair(db, chatId, targetUserWaId, finalBotMessageId);
+    }
+    for (const entity of createdEntities) {
+      recordMessageAction(db, {
+        chat_id: chatId,
+        user_wa_id: targetUserWaId || null,
+        bot_wa_id: finalBotMessageId ?? null,
+        entity_type: entity.entityType,
+        entity_id: entity.entityId,
+        meta: entity.meta ?? null,
+      });
+    }
+
     succeeded = true;
     console.log(
-      `[webhook] Replied id=${payload.id} chat=${chatId} via=${via} sentId=${sent.messageId ?? '-'} durationMs=${Date.now() - startedAt}`
+      `[webhook] Replied id=${targetUserWaId} chat=${chatId} via=${via} sentId=${finalBotMessageId ?? '-'} durationMs=${Date.now() - startedAt}`
     );
   } catch (err) {
-    console.error(`[webhook] Failed processing message ${payload.id}:`, err);
+    console.error(`[webhook] Failed processing message ${targetUserWaId}:`, err);
     const errMsg =
       err instanceof Error &&
       (err.message.includes('Ukuran') || err.message.includes('Format media'))
         ? `Maaf, ${err.message}`
         : 'Maaf, terjadi kendala saat memproses pesanmu. Silakan coba lagi sebentar lagi.';
     try {
-      const sent = await gowa.sendMessage({
-        phone: chatId,
-        message: errMsg,
-        reply_message_id: isGroup ? payload.id : undefined,
-      });
-      if (sent.messageId) {
+      let errSentId: string | undefined;
+      if (progressMessageId) {
+        const updated = await gowa.updateMessage(chatId, progressMessageId, errMsg);
+        if (updated) {
+          errSentId = progressMessageId;
+        }
+      }
+      if (!errSentId) {
+        const sent = await gowa.sendMessage({
+          phone: chatId,
+          message: errMsg,
+          reply_message_id: isGroup ? targetUserWaId : undefined,
+        });
+        errSentId = sent.messageId;
+      }
+      if (errSentId) {
         saveMessage(db, {
           chat_id: chatId,
-          wa_message_id: sent.messageId,
+          wa_message_id: errSentId,
           role: 'assistant',
           sender_name: 'Assistant',
           content: '(error response)',
@@ -448,12 +578,95 @@ async function processIncomingMessage(
   } finally {
     await Promise.all([
       gowa.sendChatPresence(chatId, 'stop'),
-      gowa.sendReaction(chatId, payload.id, succeeded ? '✅' : '❌'),
+      gowa.sendReaction(chatId, targetUserWaId, succeeded ? '✅' : '❌'),
     ]);
   }
 }
 
-export function registerWebhookRoutes(app: Hono, deps: WebhookDependencies): void {
+async function handleEditedMessageEvent(
+  deps: WebhookDependencies,
+  event: GowaWebhookEvent,
+  payload: GowaMessagePayload
+): Promise<void> {
+  const { db, config } = deps;
+  if (payload.is_from_me === true) return;
+
+  const originalUserWaId = (
+    payload.original_message_id ||
+    payload.edited_message_id ||
+    payload.id ||
+    ''
+  ).trim();
+  const updatedBody = (
+    payload.body ??
+    payload.edited_text ??
+    payload.message ??
+    ''
+  ).trim();
+
+  if (!originalUserWaId || !updatedBody || !payload.chat_id) return;
+
+  const syntheticPayload: GowaMessagePayload = {
+    ...payload,
+    id: originalUserWaId,
+    body: updatedBody,
+  };
+
+  const existingBotWaId = getBotReplyForUserMessage(
+    db,
+    payload.chat_id,
+    originalUserWaId
+  );
+
+  const decision = shouldProcessMessage(syntheticPayload, {
+    deviceJid: event.device_jid,
+    botPhone: config.botPhone,
+    botPrefix: config.botPrefix,
+    allowedChats: config.allowedChats,
+    isBotReplyTarget: (repliedToId) => isBotMessageId(db, repliedToId),
+  });
+
+  // If this message was never processed before AND still doesn't trigger the bot, ignore
+  if (!decision.shouldProcess && !existingBotWaId) {
+    return;
+  }
+
+  // Roll back previous side effects & stale history before re-running
+  const prevActions = getActionsByUserMessageId(db, payload.chat_id, originalUserWaId);
+  if (prevActions.length > 0) {
+    const rolled = rollbackEntities(db, payload.chat_id, prevActions);
+    deleteActionsByUserMessageId(db, payload.chat_id, originalUserWaId);
+    console.log(
+      `[interactive] Rolled back ${rolled.total} entity(ies) before re-running edited msg=${originalUserWaId}`
+    );
+  }
+  if (existingBotWaId) {
+    deleteActionsByBotMessageId(db, payload.chat_id, existingBotWaId);
+  }
+  deleteMessagesByWaIds(db, payload.chat_id, [originalUserWaId, existingBotWaId]);
+
+  if (!decision.shouldProcess) {
+    return;
+  }
+
+  await processIncomingMessage(
+    deps,
+    syntheticPayload,
+    decision.isGroup,
+    decision.cleanedText,
+    undefined,
+    {
+      targetUserWaId: originalUserWaId,
+      existingBotWaId,
+      isEdited: true,
+    }
+  );
+}
+
+export function registerWebhookRoutes(
+  app: Hono,
+  deps: WebhookDependencies
+): { waitForIdle: (timeoutMs?: number) => Promise<void> } {
   const { db, config } = deps;
   const chatQueues = new Map<string, Promise<void>>();
 
@@ -514,14 +727,79 @@ export function registerWebhookRoutes(app: Hono, deps: WebhookDependencies): voi
       return c.json({ ok: false, error: 'Invalid JSON' }, 400);
     }
 
-    if (event.event !== 'message' || !event.payload) {
+    if (!event.payload) {
       console.log(
-        `[webhook] Ignored event=${String(event.event ?? 'unknown')} hasPayload=${Boolean(event.payload)} keys=${Object.keys(event).join(',')}`
+        `[webhook] Ignored event=${String(event.event ?? 'unknown')} hasPayload=false`
       );
       return c.json({ ok: true, ignored: true });
     }
 
     const payload = event.payload;
+
+    // Route interactive lifecycle events (reaction, edit, revoke)
+    if (event.event === 'message.reaction') {
+      const dedupKey = `react:${payload.id ?? ''}:${payload.reacted_message_id ?? ''}:${payload.reaction ?? ''}:${String(event.timestamp ?? '')}`;
+      if (isWebhookProcessed(db, dedupKey)) {
+        return c.json({ ok: true, duplicate: true });
+      }
+      markWebhookProcessed(db, dedupKey);
+      if (payload.chat_id && payload.is_from_me !== true && payload.reaction) {
+        enqueueChatTask(payload.chat_id, () => handleReactionEvent(deps, payload));
+      }
+      return c.json({ ok: true });
+    }
+
+    if (event.event === 'message.revoked') {
+      const targetId = payload.revoked_message_id || payload.id || '';
+      const dedupKey = `revoke:${targetId}`;
+      if (targetId && isWebhookProcessed(db, dedupKey)) {
+        return c.json({ ok: true, duplicate: true });
+      }
+      if (targetId) markWebhookProcessed(db, dedupKey);
+      const chatId = payload.revoked_chat || payload.chat_id;
+      if (chatId) {
+        enqueueChatTask(chatId, () => handleRevokedEvent(deps, payload));
+      }
+      return c.json({ ok: true });
+    }
+
+    if (event.event === 'message.edited') {
+      const origId =
+        payload.original_message_id || payload.edited_message_id || payload.id || '';
+      const newText = payload.body ?? payload.edited_text ?? payload.message ?? '';
+      const dedupKey = `edit:${origId}:${String(event.timestamp ?? '')}:${newText.slice(0, 64)}`;
+      if (isWebhookProcessed(db, dedupKey)) {
+        return c.json({ ok: true, duplicate: true });
+      }
+      markWebhookProcessed(db, dedupKey);
+      if (payload.chat_id && payload.is_from_me !== true) {
+        enqueueChatTask(payload.chat_id, () =>
+          handleEditedMessageEvent(deps, event, payload)
+        );
+      }
+      return c.json({ ok: true });
+    }
+
+    if (event.event !== 'message') {
+      console.log(
+        `[webhook] Ignored event=${String(event.event ?? 'unknown')} hasPayload=true keys=${Object.keys(event).join(',')}`
+      );
+      return c.json({ ok: true, ignored: true });
+    }
+
+    // Handle native WhatsApp Poll vote interactions (delivered inside event="message")
+    if (payload.poll?.type === 'vote' && payload.poll.poll_id) {
+      const voteKey = `pollvote:${payload.id ?? ''}:${payload.poll.poll_id}:${(payload.poll.selected_option_hashes ?? payload.poll.selected_options ?? []).join(',')}:${String(event.timestamp ?? '')}`;
+      if (isWebhookProcessed(db, voteKey)) {
+        return c.json({ ok: true, duplicate: true });
+      }
+      markWebhookProcessed(db, voteKey);
+      if (payload.chat_id && payload.is_from_me !== true) {
+        enqueueChatTask(payload.chat_id, () => handlePollVoteEvent(deps, payload));
+      }
+      return c.json({ ok: true });
+    }
+
     if (payload.id && isWebhookProcessed(db, payload.id)) {
       console.log(`[webhook] Ignored duplicate id=${payload.id}`);
       return c.json({ ok: true, duplicate: true });
@@ -550,20 +828,17 @@ export function registerWebhookRoutes(app: Hono, deps: WebhookDependencies): voi
       decision.reason !== 'not_in_allowed_chats'
     ) {
       const rawLogText = (payload.body ?? '').trim();
-      const escapedPrefix = config.botPrefix
-        .trim()
-        .replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      const isBotPrefixMsg =
-        escapedPrefix.length > 0 &&
-        new RegExp(`^${escapedPrefix}(?:\\s+|$)`, 'i').test(rawLogText);
-
-      if (rawLogText && !rawLogText.startsWith('/') && !isBotPrefixMsg) {
-        const senderName =
-          payload.sender_display_name?.trim() ||
-          payload.from_name?.trim() ||
-          extractPhoneFromJid(payload.from) ||
-          'Anggota';
-        logGroupMessage(db, payload.chat_id, senderName, rawLogText);
+      if (
+        rawLogText &&
+        !rawLogText.startsWith('/') &&
+        !stripBotPrefix(rawLogText, config.botPrefix).matched
+      ) {
+        logGroupMessage(
+          db,
+          payload.chat_id,
+          resolveSenderName(payload, 'Anggota'),
+          rawLogText
+        );
       }
     }
 
@@ -583,4 +858,23 @@ export function registerWebhookRoutes(app: Hono, deps: WebhookDependencies): voi
     );
     return c.json({ ok: true });
   });
+
+  return {
+    waitForIdle: async (timeoutMs = 8000): Promise<void> => {
+      const pending = Array.from(chatQueues.values());
+      if (pending.length === 0) return;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        await Promise.race([
+          Promise.allSettled(pending),
+          new Promise<void>((resolve) => {
+            timer = setTimeout(resolve, timeoutMs);
+            timer.unref?.();
+          }),
+        ]);
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+    },
+  };
 }

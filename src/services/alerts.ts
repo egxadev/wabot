@@ -147,6 +147,7 @@ export function formatFiredReminder(
   if (nextRemindAt) {
     lines.push('', `_Pengingat berikutnya: ${formatUtcIsoToLocal(nextRemindAt, timeZone)}_`);
   }
+  lines.push('', '_React ⏰ untuk snooze 15 menit._');
   return lines.join('\n');
 }
 

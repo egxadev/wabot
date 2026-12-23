@@ -24,10 +24,18 @@ const gowa = new GowaClient({
 });
 
 const ai = new GoogleGenAI({ apiKey: config.geminiApiKey });
-const assistant = new AssistantService(db, ai, gowa, config.geminiModel, config.timezone);
+const assistant = new AssistantService(
+  db,
+  ai,
+  gowa,
+  config.geminiModel,
+  config.timezone,
+  config.geminiTtsModel,
+  config.geminiTtsVoice
+);
 
 const app = new Hono();
-registerWebhookRoutes(app, { db, gowa, ai, assistant, config });
+const webhook = registerWebhookRoutes(app, { db, gowa, ai, assistant, config });
 
 const scheduler = startScheduler({ db, gowa, ai, config });
 
@@ -46,12 +54,17 @@ const server = serve(
   }
 );
 
+let shuttingDown = false;
 const shutdown = (signal: string) => {
+  if (shuttingDown) return;
+  shuttingDown = true;
   console.log(`[server] Received ${signal}, shutting down...`);
   scheduler.stopAll();
   server.close(() => {
-    db.close();
-    process.exit(0);
+    void webhook.waitForIdle().finally(() => {
+      db.close();
+      process.exit(0);
+    });
   });
 };
 

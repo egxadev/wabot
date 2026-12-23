@@ -1,6 +1,7 @@
 import type { Content, GoogleGenAI, Part } from '@google/genai';
 import type { AppDatabase } from '../db/index.js';
 import { listMemories } from '../db/memories.js';
+import type { CreatedEntity } from '../db/message-actions.js';
 import { getRecentMessages } from '../db/messages.js';
 import { getCurrentDateTimeString, getTodayDate } from '../utils/date.js';
 import type { GowaClient } from '../whatsapp/client.js';
@@ -21,6 +22,8 @@ export interface AssistantContext {
   userText: string;
   quotedBody?: string;
   media?: AssistantMedia;
+  onEntityCreated?: (entity: CreatedEntity) => void;
+  onToolStart?: (toolName: string) => Promise<void> | void;
 }
 
 export class AssistantService {
@@ -29,7 +32,9 @@ export class AssistantService {
     private readonly ai: GoogleGenAI,
     private readonly gowa: GowaClient,
     private readonly model: string,
-    private readonly timeZone: string
+    private readonly timeZone: string,
+    private readonly ttsModel = 'gemini-2.5-flash-preview-tts',
+    private readonly ttsVoice = 'Kore'
   ) {}
 
   private buildSystemInstruction(ctx: AssistantContext): string {
@@ -71,6 +76,11 @@ export class AssistantService {
       '- Jika user menanyakan berita terkini, penyebab harga market naik/turun hari ini, jadwal ekonomi/FOMC, kurs, atau informasi real-time di web, panggil web_search dan sertakan ringkasan beserta sumbernya.',
       '- Jika user di grup meminta rangkuman obrolan grup ("tadi bahas apa?", "rangkum chat hari ini"), panggil summarize_group_chat.',
       '- Jika user meminta grafik/chart visual BTC atau grafik pengeluaran, panggil send_btc_chart atau send_finance_chart.',
+      '- Jika user meminta membuat voting / poll pilihan, panggil create_poll. Jika menanyakan hasil suara atau siapa saja yang memilih opsi tertentu, panggil get_poll_results.',
+      '- Jika user meminta menghapus seluruh transaksi hari ini atau reset semua transaksi, jangan hapus langsung — panggil request_reset_transactions_poll agar user mengonfirmasi lewat Poll 1-tap.',
+      '- Di grup, jika user meminta split bill, membagi patungan, atau men-tag anggota tertentu berdasarkan nama, panggil get_group_members terlebih dahulu lalu tulis tag `@<nomor_hp>` (contoh `@628123456789`) di teks balasan agar ter-mention otomatis di WhatsApp.',
+      '- Jika user meminta jawaban menggunakan suara / Voice Note ("balas pakai VN", "bacakan pakai suara"), panggil send_voice_note dengan naskah lisan bahasa Indonesia yang natural dan ringkas.',
+      '- Di Personal Chat, jika user meminta mengirim atau menjadwalkan pesan WhatsApp ke kontak/orang lain, cari dulu nomornya dengan search_contacts (jika hanya menyebut nama), lalu panggil request_outbound_message_poll agar user menyetujui lewat Poll Konfirmasi 1-tap sebelum pesan dikirim.',
       '- Jangan pernah mengarang data transaksi, saldo, tagihan, atau harga BTC.',
     ].join('\n');
   }
@@ -152,6 +162,8 @@ export class AssistantService {
       gowa: this.gowa,
       model: this.model,
       timeZone: this.timeZone,
+      ttsModel: this.ttsModel,
+      ttsVoice: this.ttsVoice,
     };
 
     for (let i = 0; i < maxIterations; i++) {
@@ -183,6 +195,9 @@ export class AssistantService {
         const args = (call.args ?? {}) as Record<string, unknown>;
         let result: Record<string, unknown>;
         try {
+          if (ctx.onToolStart) {
+            await ctx.onToolStart(name);
+          }
           result = await executeAssistantTool(toolDeps, ctx, name, args);
         } catch (err) {
           result = {

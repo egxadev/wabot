@@ -22,7 +22,7 @@ export function calculateEmaSeries(
   return result;
 }
 
-export function buildBtcChartConfig(params: {
+function buildBtcChartConfig(params: {
   labels: string[];
   closes: number[];
   ema20: Array<number | null>;
@@ -83,7 +83,7 @@ export function buildBtcChartConfig(params: {
   };
 }
 
-export function buildFinanceChartConfig(params: {
+function buildFinanceChartConfig(params: {
   periodLabel: string;
   categories: Array<{ label: string; total: number }>;
   totalExpense: number;
@@ -128,7 +128,7 @@ export function buildFinanceChartConfig(params: {
   };
 }
 
-export async function renderChartPng(
+async function renderChartPng(
   chartConfig: Record<string, unknown>,
   fetchImpl: typeof fetch = fetch
 ): Promise<Buffer> {

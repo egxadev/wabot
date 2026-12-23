@@ -1,10 +1,14 @@
 import type {
   DownloadedMedia,
   DownloadMediaResponse,
+  GowaContact,
+  GowaGroupParticipant,
+  SendAudioRequest,
   SendFileRequest,
   SendImageRequest,
   SendMessageRequest,
   SendMessageResponse,
+  SendPollRequest,
 } from './types.js';
 
 export interface GowaClientOptions {
@@ -84,6 +88,16 @@ export function inferMimeTypeFromPath(pathOrName: string | undefined): string {
   return EXT_TO_MIME[clean.slice(dotIdx)] ?? '';
 }
 
+export function extractMentionJidsFromText(text: string): string[] {
+  const seen = new Set<string>();
+  const regex = /@(\d{8,15})\b/g;
+  let match: RegExpExecArray | null;
+  while ((match = regex.exec(text)) !== null) {
+    seen.add(`${match[1]}@s.whatsapp.net`);
+  }
+  return Array.from(seen);
+}
+
 export class GowaClient {
   private readonly baseUrl: string;
   private readonly baseOrigin: string;
@@ -145,19 +159,25 @@ export class GowaClient {
 
     for (let i = 0; i < chunks.length; i++) {
       const isFirst = i === 0;
+      const chunkText = chunks[i];
+      const autoMentions = req.phone.endsWith('@g.us')
+        ? extractMentionJidsFromText(chunkText)
+        : [];
+      const mergedMentions = Array.from(
+        new Set([...(isFirst && req.mentions ? req.mentions : []), ...autoMentions])
+      );
+
       const res = await this.fetchImpl(`${this.baseUrl}/send/message`, {
         method: 'POST',
         headers: this.jsonHeaders(),
         signal: AbortSignal.timeout(this.sendTimeoutMs),
         body: JSON.stringify({
           phone: req.phone,
-          message: chunks[i],
+          message: chunkText,
           ...(isFirst && req.reply_message_id
             ? { reply_message_id: req.reply_message_id }
             : {}),
-          ...(isFirst && req.mentions && req.mentions.length > 0
-            ? { mentions: req.mentions }
-            : {}),
+          ...(mergedMentions.length > 0 ? { mentions: mergedMentions } : {}),
         }),
       });
 
@@ -230,6 +250,124 @@ export class GowaClient {
     return { messageId: data.results?.message_id };
   }
 
+  async sendAudio(req: SendAudioRequest): Promise<{ messageId?: string; pttUsed: boolean }> {
+    const attemptSend = async (ptt: boolean): Promise<Response> => {
+      const formData = new FormData();
+      formData.append('phone', req.phone);
+      formData.append('ptt', String(ptt));
+      if (req.reply_message_id) {
+        formData.append('reply_message_id', req.reply_message_id);
+      }
+      const blob = new Blob([new Uint8Array(req.content)], { type: req.mimeType });
+      formData.append('audio', blob, req.filename);
+
+      return this.fetchImpl(`${this.baseUrl}/send/audio`, {
+        method: 'POST',
+        headers: this.authHeaders(),
+        signal: AbortSignal.timeout(this.sendTimeoutMs),
+        body: formData,
+      });
+    };
+
+    const wantPtt = req.ptt ?? true;
+    let res = await attemptSend(wantPtt);
+    let pttUsed = wantPtt;
+
+    // Graceful fallback if GOWA host lacks ffmpeg for PTT Opus transcoding
+    if (!res.ok && wantPtt) {
+      const errText = await res.text().catch(() => '');
+      console.warn(
+        `[gowa] sendAudio ptt=true failed (${res.status}: ${errText}), retrying with ptt=false`
+      );
+      res = await attemptSend(false);
+      pttUsed = false;
+    }
+
+    if (!res.ok) {
+      const errorText = await res.text().catch(() => '');
+      throw new Error(`GOWA sendAudio failed (${res.status}): ${errorText}`);
+    }
+
+    const data = (await res.json().catch(() => ({}))) as SendMessageResponse;
+    return { messageId: data.results?.message_id, pttUsed };
+  }
+
+  async getMyContacts(): Promise<GowaContact[]> {
+    const res = await this.fetchImpl(`${this.baseUrl}/user/my/contacts`, {
+      method: 'GET',
+      headers: this.authHeaders(),
+      signal: AbortSignal.timeout(this.sendTimeoutMs),
+    });
+
+    if (!res.ok) {
+      const errorText = await res.text().catch(() => '');
+      throw new Error(`GOWA getMyContacts failed (${res.status}): ${errorText}`);
+    }
+
+    const json = (await res.json().catch(() => ({}))) as {
+      results?: GowaContact[] | { data?: GowaContact[]; contacts?: GowaContact[] };
+    };
+    if (Array.isArray(json.results)) {
+      return json.results;
+    }
+    if (json.results && Array.isArray(json.results.data)) {
+      return json.results.data;
+    }
+    if (json.results && Array.isArray(json.results.contacts)) {
+      return json.results.contacts;
+    }
+    return [];
+  }
+
+  async sendPoll(req: SendPollRequest): Promise<{ messageId?: string }> {
+    const res = await this.fetchImpl(`${this.baseUrl}/send/poll`, {
+      method: 'POST',
+      headers: this.jsonHeaders(),
+      signal: AbortSignal.timeout(this.sendTimeoutMs),
+      body: JSON.stringify({
+        phone: req.phone,
+        question: req.question,
+        options: req.options,
+        max_answer: req.max_answer ?? 1,
+      }),
+    });
+
+    if (!res.ok) {
+      const errorText = await res.text().catch(() => '');
+      throw new Error(`GOWA sendPoll failed (${res.status}): ${errorText}`);
+    }
+
+    const data = (await res.json().catch(() => ({}))) as SendMessageResponse;
+    return { messageId: data.results?.message_id };
+  }
+
+  async getGroupParticipants(groupId: string): Promise<GowaGroupParticipant[]> {
+    const res = await this.fetchImpl(
+      `${this.baseUrl}/group/participants?group_id=${encodeURIComponent(groupId)}`,
+      {
+        method: 'GET',
+        headers: this.authHeaders(),
+        signal: AbortSignal.timeout(this.sendTimeoutMs),
+      }
+    );
+
+    if (!res.ok) {
+      const errorText = await res.text().catch(() => '');
+      throw new Error(`GOWA getGroupParticipants failed (${res.status}): ${errorText}`);
+    }
+
+    const data = (await res.json().catch(() => ({}))) as {
+      results?: GowaGroupParticipant[] | { participants?: GowaGroupParticipant[] };
+    };
+    if (Array.isArray(data.results)) {
+      return data.results;
+    }
+    if (data.results && Array.isArray(data.results.participants)) {
+      return data.results.participants;
+    }
+    return [];
+  }
+
   async sendChatPresence(phone: string, action: 'start' | 'stop'): Promise<void> {
     try {
       const res = await this.fetchImpl(`${this.baseUrl}/send/chat-presence`, {
@@ -265,6 +403,79 @@ export class GowaClient {
       }
     } catch (err) {
       console.warn(`[gowa] reaction (${emoji}) error:`, err);
+    }
+  }
+
+  async updateMessage(
+    phone: string,
+    messageId: string,
+    message: string
+  ): Promise<boolean> {
+    if (!messageId) return false;
+    try {
+      const res = await this.fetchImpl(
+        `${this.baseUrl}/message/${encodeURIComponent(messageId)}/update`,
+        {
+          method: 'POST',
+          headers: this.jsonHeaders(),
+          signal: AbortSignal.timeout(this.sendTimeoutMs),
+          body: JSON.stringify({ phone, message }),
+        }
+      );
+      if (!res.ok) {
+        const text = await res.text().catch(() => '');
+        console.warn(`[gowa] updateMessage (${messageId}) failed (${res.status}): ${text}`);
+        return false;
+      }
+      return true;
+    } catch (err) {
+      console.warn(`[gowa] updateMessage (${messageId}) error:`, err);
+      return false;
+    }
+  }
+
+  async revokeMessage(phone: string, messageId: string): Promise<boolean> {
+    if (!messageId) return false;
+    try {
+      const res = await this.fetchImpl(
+        `${this.baseUrl}/message/${encodeURIComponent(messageId)}/revoke`,
+        {
+          method: 'POST',
+          headers: this.jsonHeaders(),
+          signal: AbortSignal.timeout(this.presenceTimeoutMs),
+          body: JSON.stringify({ phone }),
+        }
+      );
+      if (!res.ok) {
+        const text = await res.text().catch(() => '');
+        console.warn(`[gowa] revokeMessage (${messageId}) failed (${res.status}): ${text}`);
+        return false;
+      }
+      return true;
+    } catch (err) {
+      console.warn(`[gowa] revokeMessage (${messageId}) error:`, err);
+      return false;
+    }
+  }
+
+  async markMessageAsRead(phone: string, messageId: string): Promise<void> {
+    if (!messageId) return;
+    try {
+      const res = await this.fetchImpl(
+        `${this.baseUrl}/message/${encodeURIComponent(messageId)}/read`,
+        {
+          method: 'POST',
+          headers: this.jsonHeaders(),
+          signal: AbortSignal.timeout(this.presenceTimeoutMs),
+          body: JSON.stringify({ phone }),
+        }
+      );
+      if (!res.ok) {
+        const text = await res.text().catch(() => '');
+        console.warn(`[gowa] markMessageAsRead (${messageId}) failed (${res.status}): ${text}`);
+      }
+    } catch (err) {
+      console.warn(`[gowa] markMessageAsRead (${messageId}) error:`, err);
     }
   }
 

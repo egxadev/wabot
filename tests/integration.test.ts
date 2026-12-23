@@ -26,6 +26,8 @@ function makeTestConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     allowedChats: [],
     geminiApiKey: 'test-key',
     geminiModel: 'gemini-2.5-flash',
+    geminiTtsModel: 'gemini-2.5-flash-preview-tts',
+    geminiTtsVoice: 'Kore',
     billReminderHour: 9,
     ...overrides,
   };
@@ -218,10 +220,12 @@ describe('HTTP /webhook and AssistantService integration', () => {
 
     // Wait for G-2 & G-3 queued background handlers to finish before afterEach closes db
     await vi.waitFor(() => {
-      const groupReplies = calls.filter(
-        (c) => c.url.endsWith('/send/message') && c.body.phone === groupId
+      const doneReactions = calls.filter(
+        (c) =>
+          c.url.includes('/message/G-3/reaction') &&
+          c.body.emoji === '✅'
       );
-      expect(groupReplies).toHaveLength(2);
+      expect(doneReactions).toHaveLength(1);
     });
 
     const logs = getRecentGroupLogs(db, groupId);

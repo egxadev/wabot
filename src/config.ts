@@ -30,6 +30,8 @@ const envSchema = z.object({
   ALLOWED_CHATS: z.string().default(''),
   GEMINI_API_KEY: z.string().min(1),
   GEMINI_MODEL: z.string().min(1).default('gemini-2.5-flash'),
+  GEMINI_TTS_MODEL: z.string().min(1).default('gemini-2.5-flash-preview-tts'),
+  GEMINI_TTS_VOICE: z.string().min(1).default('Kore'),
   BILL_REMINDER_HOUR: z.coerce.number().int().min(0).max(23).default(9),
 });
 
@@ -48,6 +50,8 @@ export interface AppConfig {
   allowedChats: string[];
   geminiApiKey: string;
   geminiModel: string;
+  geminiTtsModel: string;
+  geminiTtsVoice: string;
   billReminderHour: number;
 }
 
@@ -72,6 +76,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     allowedChats,
     geminiApiKey: parsed.GEMINI_API_KEY,
     geminiModel: parsed.GEMINI_MODEL,
+    geminiTtsModel: parsed.GEMINI_TTS_MODEL,
+    geminiTtsVoice: parsed.GEMINI_TTS_VOICE,
     billReminderHour: parsed.BILL_REMINDER_HOUR,
   };
 }

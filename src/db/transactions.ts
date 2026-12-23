@@ -183,3 +183,25 @@ export function deleteTransaction(db: AppDatabase, chatId: string, id: number): 
     .run(id, chatId);
   return result.changes > 0;
 }
+
+export function deleteTransactionsByRange(
+  db: AppDatabase,
+  chatId: string,
+  options: { startDate?: string; endDate?: string } = {}
+): number {
+  const clauses: string[] = ['chat_id = ?'];
+  const params: string[] = [chatId];
+
+  if (options.startDate) {
+    clauses.push('occurred_date >= ?');
+    params.push(options.startDate);
+  }
+  if (options.endDate) {
+    clauses.push('occurred_date <= ?');
+    params.push(options.endDate);
+  }
+
+  return db
+    .prepare(`DELETE FROM transactions WHERE ${clauses.join(' AND ')}`)
+    .run(...params).changes;
+}

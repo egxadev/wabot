@@ -8,7 +8,7 @@ export interface ChatMemory {
   updated_at: string;
 }
 
-export function normalizeMemoryKey(raw: string): string {
+function normalizeMemoryKey(raw: string): string {
   return raw
     .trim()
     .toLowerCase()
