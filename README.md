@@ -1,133 +1,350 @@
-# WhatsApp AI Assistant (GOWA + Gemini)
+# WhatsApp AI Assistant (GOWA + Google Gemini)
 
-Asisten chatbot AI untuk WhatsApp berbasis **TypeScript / Node.js 22**, terintegrasi dengan [go-whatsapp-web-multidevice (GOWA)](https://github.com/aldinokemal/go-whatsapp-web-multidevice) dan **Google Gemini (`@google/genai`)**.
+Asisten AI pribadi & grup di WhatsApp berbasis **TypeScript / Node.js 22**, ditenagai oleh **[go-whatsapp-web-multidevice (GOWA)](https://github.com/aldinokemal/go-whatsapp-web-multidevice)** dan **Google Gemini (`@google/genai`)**.
+
+Dirancang ringan untuk berjalan stabil 24/7 di VPS maupun mini-server seperti **Armbian / Raspberry Pi** menggunakan **Hono**, **SQLite (`better-sqlite3` WAL mode)**, dan **`node-cron`**.
+
+---
+
+## Daftar Isi
+
+1. [Fitur Utama](#fitur-utama)
+2. [Prasyarat](#prasyarat)
+3. [Instalasi & Setup](#instalasi--setup)
+4. [Konfigurasi Environment (`.env`)](#konfigurasi-environment-env)
+5. [Konfigurasi Webhook GOWA & Reverse Proxy](#konfigurasi-webhook-gowa--reverse-proxy)
+6. [Menjalankan di Produksi (PM2)](#menjalankan-di-produksi-pm2)
+7. [Cara Penggunaan](#cara-penggunaan)
+   - [Personal Chat vs Group Chat](#1-personal-chat-vs-group-chat)
+   - [Daftar Perintah Cepat (`/command`)](#2-daftar-perintah-cepat-command)
+   - [Fitur Interaktif (Reaction, Poll, Edit, Unsend)](#3-fitur-interaktif-reaction-poll-edit-unsend)
+   - [Multimodal (Foto Struk, Voice Note, PDF, Grafik, CSV)](#4-multimodal-foto-struk-voice-note-pdf-grafik-csv)
+   - [Contoh Chat Bahasa Natural](#5-contoh-chat-bahasa-natural)
+8. [Jadwal Otomatis (Scheduler)](#jadwal-otomatis-scheduler)
+9. [Pengujian & Troubleshooting](#pengujian--troubleshooting)
+
+---
 
 ## Fitur Utama
 
-- **Personal & Group Chat**
-  - Personal chat (`@s.whatsapp.net`): membalas semua pesan.
-  - Group chat (`@g.us`): hanya merespons saat di-`@mention`, di-reply (pesan bot), menggunakan command `/...`, atau prefix `!ai`.
-- **Analisa Market BTC tiap 3 jam** (otomatis + perintah `/btc` atau tanya natural).
-  - Mengambil data real-time dari Binance (fallback otomatis ke CoinGecko), menghitung EMA20/EMA50, RSI-14, Support/Resistance, lalu diringkas oleh Gemini.
-- **Pencatatan Pengeluaran & Pemasukan + Laporan Harian 23:00 + Export CSV**
-  - Data terpisah per chat/grup (`chat_id`).
-  - Mendukung bahasa natural (misal: _"beli kopi 25rb"_, _"gajian 8jt"_), perintah cepat (`/catat`, `/rekap`), dan export CSV siap buka di Excel (`/export` atau minta lewat chat).
-- **Multimodal & Interaktivitas Native WhatsApp (GOWA + Gemini 2.5)**
-  - **Read receipt + Reaction status + Live Progress Edit:** otomatis centang biru (`/read`), reaction `⏳` → `✅`/`❌`, dan mengedit 1 bubble status progres (`POST /message/{id}/update`) menjadi jawaban final.
-  - **Shortcut Reaction 1-Tap (`message.reaction`):**
-    - React `✅` pada pengingat tagihan → otomatis lunas + catat pengeluaran.
-    - React `🗑️` pada konfirmasi transaksi/tagihan/pengingat → langsung undo/batalkan.
-    - React `⏰` pada notifikasi pengingat → snooze 15 menit.
-  - **Sinkronisasi Edit & Hapus Pesan (`message.edited` & `message.revoked`):** edit pesan di WA = otomatis mengoreksi data & mengedit balasan bot; hapus pesan untuk semua orang = membatalkan aksi & menarik balasan bot.
-  - **Foto struk / bukti transfer:** otomatis diekstrak dan dicatat sebagai transaksi (di grup tambahkan caption `!ai` atau `@mention`).
-  - **Voice note (VN):** langsung dipahami Gemini dan dijalankan aksinya.
-  - **PDF tagihan / invoice:** otomatis dibaca untuk dicatat ke tagihan/transaksi.
-- **Pengingat Tagihan Pembayaran**
-  - Tagihan sekali bayar maupun berulang (`weekly`, `monthly`, `yearly`).
-  - Pengingat otomatis setiap hari mulai `BILL_REMINDER_HOUR` untuk tagihan H-N, H-1, hari H, atau terlambat.
-- **Long-Term Memory, Dynamic Reminder & Crypto Price Alert**
-  - **Memori Jangka Panjang per Chat (`/memori`):** bot mengingat preferensi, gaya trading, dan budget bulanan (dipakai juga saat memberi insight laporan harian 23:00).
-  - **Dynamic Reminder (`/ingatkan`):** buat pengingat bebas dengan waktu relatif (*"30 menit lagi"*) atau jadwal berulang (`daily`, `weekly`, `monthly`), dicek tiap menit.
-  - **Crypto Price Alert (`/alert`):** pantau harga BTC/ETH/SOL/dll (dicek tiap 5 menit via Binance + fallback CoinGecko) dan kabari otomatis saat target tercapai.
-- **Google Search Grounding, Rangkuman Grup, Poll Interaktif & Group Power**
-  - **Pencarian Web Real-Time (`/cari` / chat natural):** menggunakan Gemini Google Search grounding beserta daftar sumber untuk berita market, kurs, dan info terkini.
-  - **Rangkuman Obrolan Grup (`/rangkum [jam]`):** mengarsipkan pesan grup secara pasif di SQLite lalu merangkum topik utama, keputusan, dan *action items* (dibersihkan otomatis tiap jam 03:00).
-  - **Grafik Visual (`POST /send/image` via `/chart`):** kirim grafik PNG harga BTC/USDT + EMA20 dan grafik doughnut pengeluaran per kategori.
-  - **Poll Interaktif & Approval 1-Tap (`POST /send/poll`):** `/menu` cepat 1-tap, `/reset` dengan Poll Konfirmasi, serta `/poll` & `/hasilpoll` untuk voting grup (termasuk via AI).
-  - **Group Roster & Auto-`@mention` (`GET /group/participants`):** `/anggota` dan tool AI untuk split bill / patungan dengan `@mention` nyata ke anggota grup.
-  - **Voice Note PTT & Personal Secretary (`POST /send/audio` & `GET /user/my/contacts`):**
-    - Balasan suara **Voice Note PTT** berbahasa Indonesia via Gemini TTS (`/suara` atau minta lewat chat; otomatis fallback ke audio biasa bila host GOWA belum terpasang `ffmpeg`).
-    - **Sekretaris Pribadi (khusus Personal Chat):** cari kontak WhatsApp (`/kontak`) dan kirim/jadwalkan pesan keluar ke kontak lain dengan pengaman **Poll Konfirmasi 1-Tap** (`/jadwalpesan`).
-- **Langganan Fleksibel per Chat**
-  - Chat utama diset lewat `DEFAULT_CHAT_ID`, dan chat/grup lain bisa mengaktifkan/mematikan jadwal lewat `/subscribe` & `/unsubscribe`.
+### 1. Personal Chat & Group Chat dengan Isolasi Data
+- **Personal Chat (`@s.whatsapp.net`):** Merespons langsung semua pesan teks, foto, voice note, dan PDF tanpa perlu prefix.
+- **Group Chat (`@g.us`):** Hanya aktif saat dipanggil melalui command `/...`, prefix `BOT_PREFIX` (default `!ai`), `@mention` nomor bot, atau *reply* langsung ke pesan bot.
+- **Isolasi Per Chat:** Seluruh catatan keuangan, tagihan, memori, pengingat, poll, dan langganan jadwal terpisah secara ketat berdasarkan `chat_id`.
 
-## Instalasi & Menjalankan
+### 2. Pengalaman Interaktif Native WhatsApp (GOWA v10)
+- **Read Receipt & Status Reaction:** Otomatis menandai pesan terbaca (`✓✓`), menampilkan indikator *typing*, serta memberi reaksi `⏳` saat memproses dan `✅` / `❌` saat selesai.
+- **Live Progress Bubble Edit:** Mengirim satu bubble progres (mis. `⏳ _Sedang menganalisa market BTC..._` atau `📊 _Merender grafik..._`) lalu mengedit bubble tersebut secara *in-place* menjadi jawaban akhir tanpa membanjiri chat.
+- **1-Tap Reaction Shortcuts (`message.reaction`):**
+  - React `✅` (atau `👍`, `☑️`, `✔️`) pada pengingat/daftar tagihan → tandai tagihan **lunas**, majukan tanggal jatuh tempo berikutnya (bila berulang), dan otomatis catat sebagai pengeluaran.
+  - React `🗑️` (atau `❌`, `✖️`) pada balasan transaksi, tagihan, pengingat, atau pesan terjadwal → langsung **undo / batalkan** data tersebut.
+  - React `⏰` (atau `⏳`, `💤`, `🔁`) pada notifikasi pengingat yang baru berbunyi → **snooze 15 menit**.
+- **Sinkronisasi Edit & Tarik Pesan (`message.edited` & `message.revoked`):**
+  - **Edit pesan typo di WA:** Bot otomatis membatalkan efek data dari pesan sebelum diedit, memproses ulang teks baru, dan memperbarui balasan bot.
+  - **Hapus pesan (*Delete for Everyone*):** Bot otomatis membatalkan transaksi/tagihan/pengingat dari pesan tersebut dan ikut menarik (*revoke*) balasan bot.
+- **Native WhatsApp Poll (`POST /send/poll`):**
+  - `/menu` — Menu Cepat interaktif 1-tap tanpa mengetik perintah.
+  - **Poll Konfirmasi 1-Tap (*Safety Gate*)** — Pengaman wajib sebelum menghapus transaksi (`/reset`) atau mengirim pesan keluar ke kontak lain.
+  - `/poll` & `/hasilpoll` — Buat voting grup dan lihat rekap suara beserta daftar pemilihnya.
 
-1. Install dependencies:
+### 3. Multimodal Input & Output
+- **Foto Struk / Nota / Bukti Transfer:** Ekstrak nominal, merchant, kategori, dan tanggal secara otomatis ke pencatatan keuangan (atau hitung *split bill* di grup).
+- **Voice Note Masuk:** Kirim perintah atau pertanyaan lewat rekaman suara langsung ke bot.
+- **Dokumen PDF:** Baca invoice atau tagihan PDF dan simpan ke daftar tagihan/transaksi.
+- **Balasan Voice Note PTT (Gemini TTS):** Minta bot menjawab dengan suara bahasa Indonesia (`/suara` atau lewat chat natural).
+- **Grafik Visual PNG (`/chart`):** Render grafik harga BTC/USDT + EMA20 atau grafik doughnut pengeluaran per kategori langsung ke chat.
+- **Export CSV Excel-Safe (`/export`):** Unduh laporan transaksi periode tertentu dalam format `.csv` yang aman dibuka di Excel/Spreadsheet.
+
+### 4. Keuangan, Tagihan, Pengingat Dinamis & Memori Jangka Panjang
+- **Pencatatan Pemasukan & Pengeluaran:** Bahasa natural maupun `/catat` (mendukung format `25rb`, `50k`, `1.5jt`), rekap harian/mingguan/bulanan (`/rekap`), dan **Laporan Otomatis Jam 23:00**.
+- **Pengingat Tagihan Pembayaran:** Mendukung tagihan sekali bayar maupun berulang (`weekly`, `monthly`, `yearly`) dengan pengingat H-N sebelum jatuh tempo.
+- **Pengingat Dinamis 1-Menitan (`/ingatkan`):** Buat pengingat relatif (*"20 menit lagi matikan kompor"*) atau jadwal spesifik/berulang (`daily`, `weekly`, `monthly`).
+- **Long-Term Memory (`/memori`):** Simpan fakta penting seperti target budget bulanan, tanggal gajian, atau gaya trading per chat (otomatis dijadikan konteks percakapan & evaluasi laporan keuangan malam).
+
+### 5. Crypto Market Intelligence & Google Search Real-Time
+- **Analisa Teknikal BTC Otomatis Tiap 3 Jam (`/btc`):** Mengambil candle multi-timeframe (`1h` & `4h`) dari Binance (dengan fallback otomatis ke CoinGecko), menghitung **EMA20, EMA50, RSI-14, Support/Resistance**, lalu menyusun analisa ringkas via Gemini.
+- **Crypto Price Alert (`/alert`):** Pantau harga spot `BTC`, `ETH`, `SOL`, `BNB`, `XRP`, `DOGE`, dll. setiap 5 menit dan kirim notifikasi saat harga menembus batas atas/bawah USD.
+- **Pencarian Web Real-Time (`/cari`):** Menggunakan **Gemini Google Search Grounding** lengkap dengan tautan sumber berita/referensi terkini.
+
+### 6. Kolaborasi Grup & Sekretaris Pribadi
+- **Rangkuman Obrolan Grup (`/rangkum [jam]`):** Mengarsipkan percakapan grup secara pasif di SQLite lalu merangkum topik utama, keputusan penting, dan *action items*.
+- **Daftar Anggota & Auto-`@mention` (`/anggota`):** Membaca daftar anggota grup dari GOWA sehingga AI dapat men-tag anggota (`@628...`) secara nyata saat pembagian tugas atau *split bill*.
+- **Sekretaris Pribadi (Khusus Personal Chat):** Cari nomor dari buku kontak WhatsApp (`/kontak`) dan kirim atau jadwalkan pesan ke orang lain (`/jadwalpesan`) dengan persetujuan Poll 1-tap.
+
+---
+
+## Prasyarat
+
+1. **Node.js `>= 22.0.0`** dan **`pnpm`** (`corepack enable && corepack prepare pnpm@latest --activate`).
+2. **Build tools standar** (khusus Linux/Armbian untuk kompilasi native `better-sqlite3` bila prebuilt binary tidak tersedia):
+   ```bash
+   sudo apt update && sudo apt install -y build-essential python3
+   ```
+3. **Instance GOWA (`go-whatsapp-web-multidevice`)** yang sudah aktif, memiliki `Basic Auth`, dan memiliki minimal 1 device WhatsApp yang sudah tertaut (*logged in*).
+4. **Google Gemini API Key** (dari Google AI Studio / Vertex AI).
+5. *(Opsional namun disarankan)* Paket **`ffmpeg`** terpasang di host/container tempat **GOWA** berjalan agar balasan `/suara` tampil sebagai gelombang **Voice Note (PTT)** asli (bila belum ada `ffmpeg`, bot otomatis melakukan fallback mengirim file audio biasa).
+
+---
+
+## Instalasi & Setup
+
+1. **Clone repository & masuk ke direktori project:**
+   ```bash
+   git clone <url-repo-anda> wabot
+   cd wabot
+   ```
+
+2. **Install dependencies:**
    ```bash
    pnpm install
    ```
-   Jika pnpm memblokir build script untuk `better-sqlite3`, jalankan:
-   ```bash
-   pnpm approve-builds
-   ```
+   > **Catatan Native Module (`better-sqlite3`):**
+   > Jika muncul error `Could not locate the bindings file` atau `ERR_PNPM_IGNORED_BUILDS` saat dijalankan di server Linux/Armbian, izinkan dan rebuild binding native-nya:
+   > ```bash
+   > pnpm approve-builds
+   > pnpm rebuild better-sqlite3
+   > ```
 
-2. Salin `.env.example` menjadi `.env` lalu isi kredensial:
+3. **Salin file konfigurasi `.env`:**
    ```bash
    cp .env.example .env
+   nano .env
    ```
-   Variabel penting:
-   - `WAPI_BASE_URL`: URL publik instance GOWA Anda
-   - `WAPI_USERNAME` / `WAPI_PASSWORD`: kredensial Basic Auth GOWA
-   - `WAPI_DEVICE_ID`: nilai header `X-Device-Id`
-   - `WAPI_WEBHOOK_SECRET`: secret yang sama dengan `WHATSAPP_WEBHOOK_SECRET` di GOWA (untuk verifikasi HMAC `X-Hub-Signature-256`)
-   - `BOT_PHONE`: nomor bot tanpa `+` (opsional, membantu deteksi `@mention` di grup)
-   - `DEFAULT_CHAT_ID`: JID chat utama yang otomatis berlangganan semua jadwal
-   - `GEMINI_API_KEY`: API key Google Gemini
 
-3. Jalankan mode development:
+4. **Build project TypeScript:**
    ```bash
-   pnpm dev
+   pnpm run build
    ```
-   Atau build & jalankan produksi:
+
+5. **Uji jalankan secara langsung:**
    ```bash
-   pnpm build
    pnpm start
    ```
+   Pastikan muncul log:
+   ```text
+   [scheduler] Started (timezone=Asia/Jakarta, billReminderHour=9)
+   [server] WhatsApp AI Assistant listening on http://localhost:3000
+   ```
+   Cek endpoint health dari terminal lain:
+   ```bash
+   curl http://127.0.0.1:3000/health
+   ```
 
-## Konfigurasi Webhook di GOWA
+---
 
-Arahkan webhook GOWA ke endpoint publik bot Anda (`https://<domain-anda>/webhook`):
+## Konfigurasi Environment (`.env`)
 
-- `WHATSAPP_WEBHOOK=https://<domain-anda>/webhook`
-- `WHATSAPP_WEBHOOK_SECRET=<sama dengan WAPI_WEBHOOK_SECRET>`
-- `WHATSAPP_WEBHOOK_EVENTS=message,message.reaction,message.edited,message.revoked`
+| Variabel | Wajib | Default | Penjelasan |
+| --- | :---: | --- | --- |
+| `PORT` | Tidak | `3000` | Port HTTP server lokal bot (mis. `3000` atau `8080`). |
+| `TIMEZONE` | Tidak | `Asia/Jakarta` | Zona waktu IANA valid (`Asia/Jakarta`, `Asia/Makassar`, `Asia/Jayapura`). |
+| `DB_PATH` | Tidak | `./data/assistant.db` | Lokasi file database SQLite lokal. |
+| `WAPI_BASE_URL` | **Ya** | — | URL instance GOWA Anda (contoh: `https://wapi.domainanda.id` atau `http://127.0.0.1:8090`). |
+| `WAPI_USERNAME` | **Ya** | — | Username `APP_BASIC_AUTH` pada GOWA. |
+| `WAPI_PASSWORD` | **Ya** | — | Password `APP_BASIC_AUTH` pada GOWA. |
+| `WAPI_DEVICE_ID` | **Ya** | — | UUID device GOWA untuk header `X-Device-Id`. |
+| `WAPI_WEBHOOK_SECRET` | Disarankan | `""` | Secret HMAC-SHA256; **harus sama persis** dengan `WHATSAPP_WEBHOOK_SECRET` di GOWA. |
+| `BOT_PHONE` | Disarankan | `""` | Nomor WA bot diawali kode negara tanpa `+` (mis. `62877xxxx`) untuk akurasi deteksi `@mention` di grup. |
+| `BOT_PREFIX` | Tidak | `!ai` | Prefix pemicu bot di grup (selain `/command`, `@mention`, dan reply). |
+| `DEFAULT_CHAT_ID` | Disarankan | `""` | JID chat utama yang otomatis berlangganan semua jadwal saat startup (mis. `62895xxxx@s.whatsapp.net` atau `120363xxxx@g.us`). |
+| `ALLOWED_CHATS` | Tidak | `""` | Whitelist JID dipisah koma jika ingin membatasi bot hanya pada chat/grup tertentu. Kosongkan untuk mengizinkan semua chat. |
+| `GEMINI_API_KEY` | **Ya** | — | API Key Google Gemini. |
+| `GEMINI_MODEL` | Tidak | `gemini-2.5-flash` | Model utama Gemini untuk percakapan, multimodal, & tool calling. |
+| `GEMINI_TTS_MODEL` | Tidak | `gemini-2.5-flash-preview-tts` | Model Gemini TTS untuk fitur Voice Note (`/suara`). |
+| `GEMINI_TTS_VOICE` | Tidak | `Kore` | Nama voice prebuilt Gemini TTS (mis. `Kore`, `Puck`, `Aoede`, dll.). |
+| `BILL_REMINDER_HOUR` | Tidak | `9` | Jam mulai pengiriman pengingat tagihan harian (`0`–`23`). |
 
-Saat testing lokal, Anda bisa mengekspos port `3000` dengan Cloudflare Tunnel (`cloudflared tunnel --url http://localhost:3000`) atau reverse proxy (Nginx/Caddy) di VPS.
+---
 
-## Daftar Perintah
+## Konfigurasi Webhook GOWA & Reverse Proxy
 
-| Perintah | Fungsi |
-| --- | --- |
-| `/help` | Tampilkan panduan penggunaan |
-| `/menu` | Buka Menu Cepat Interaktif (1-tap Poll) |
-| `/suara <pertanyaan>` | Jawab menggunakan Voice Note PTT (Gemini TTS) |
-| `/btc` | Analisa market BTC terbaru |
-| `/chart <btc\|keuangan> [hari\|minggu\|bulan]` | Kirim gambar grafik BTC atau pengeluaran |
-| `/cari <pertanyaan>` | Cari info/berita real-time via Google Search |
-| `/rangkum [jam]` | Rangkum obrolan grup dalam N jam terakhir (khusus grup) |
-| `/poll <Tanya> \| <Opsi 1> \| <Opsi 2> ...` | Buat poll voting interaktif |
-| `/hasilpoll` | Lihat rekap suara & pemilih poll terakhir |
-| `/anggota` | Lihat daftar anggota grup (khusus grup) |
-| `/catat <masuk\|keluar> <nominal> <deskripsi>` | Catat transaksi (mendukung `25rb`, `50k`, `1.5jt`) |
-| `/rekap [hari\|minggu\|bulan]` | Laporan keuangan chat ini |
-| `/export [hari\|minggu\|bulan\|semua]` | Export laporan keuangan ke file CSV |
-| `/reset [hari\|semua]` | Hapus transaksi dengan Poll Konfirmasi 1-tap |
-| `/tagihan` | Daftar tagihan belum dibayar |
-| `/bayar <id>` | Tandai tagihan sudah dibayar |
-| `/ingatkan [hapus <id>]` | Lihat / hapus pengingat dinamis |
-| `/kontak <nama>` | Cari kontak WhatsApp (khusus Personal Chat) |
-| `/jadwalpesan [hapus <id>]` | Lihat / batalkan pesan keluar terjadwal (khusus Personal Chat) |
-| `/alert [BTC diatas\|dibawah <usd> \| hapus <id>]` | Buat / lihat / hapus price alert crypto |
-| `/memori [hapus <key>]` | Lihat / hapus memori & budget tersimpan |
-| `/subscribe <btc\|report\|tagihan\|all>` | Aktifkan jadwal otomatis untuk chat ini |
-| `/unsubscribe <btc\|report\|tagihan\|all>` | Nonaktifkan jadwal otomatis untuk chat ini |
-| `/status` | Lihat Chat ID dan status langganan |
+### 1. Pengaturan `.env` pada Server GOWA
+Pastikan konfigurasi pada instance **GOWA** Anda memuat path **`/webhook`** secara lengkap, menggunakan secret yang sama, dan mengaktifkan event interaktif:
 
-## Contoh Chat Natural
+```env
+WHATSAPP_WEBHOOK=https://wabot.domainanda.id/webhook
+WHATSAPP_WEBHOOK_SECRET=ganti-dengan-secret-acak-yang-sama
+WHATSAPP_WEBHOOK_EVENTS=message,message.reaction,message.edited,message.revoked
+WHATSAPP_AUTO_DOWNLOAD_MEDIA=true
+```
+> **Penting:** Jangan lupa akhiran **`/webhook`** pada `WHATSAPP_WEBHOOK`. Jika GOWA dan bot berada di mesin yang sama, Anda juga dapat memakai URL lokal seperti `http://127.0.0.1:8080/webhook`.
 
-- _"Tadi makan siang 35rb dan parkir 5rb"_
-- _"Dapat transfer proyek 2.5jt hari ini"_
-- _"Pengeluaran bulan ini sudah berapa?"_
-- _"Ingatkan bayar WiFi 350rb tiap tanggal 20"_
-- _"Sudah bayar tagihan WiFi"_
-- _"Gimana kondisi BTC sekarang?"_
-- _"Aktifkan laporan keuangan harian di grup ini"_
+### 2. Contoh Reverse Proxy Nginx (Opsional jika Webhook diakses via Domain Publik)
+```nginx
+server {
+    listen 80;
+    server_name wabot.domainanda.id;
 
-## Script Pengujian
+    location / {
+        proxy_pass http://127.0.0.1:3000;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+}
+```
 
+---
+
+## Menjalankan di Produksi (PM2)
+
+Karena aplikasi menggunakan SQLite lokal dan scheduler `node-cron` *in-process*, jalankan PM2 dalam **mode `fork` (1 instance)** — jangan gunakan mode cluster (`-i max`) agar jadwal otomatis tidak terkirim ganda:
+
+```bash
+pnpm run build
+pm2 start dist/index.js --name wabot
+pm2 save
+pm2 startup
+```
+
+Perintah monitoring & update:
+```bash
+# Lihat log real-time
+pm2 logs wabot
+
+# Update setelah pull perubahan baru
+git pull
+pnpm install
+pnpm run build
+pm2 restart wabot
+```
+
+---
+
+## Cara Penggunaan
+
+### 1. Personal Chat vs Group Chat
+- **Di Personal Chat:** Langsung kirim pesan apa saja (teks, foto struk, voice note, atau PDF), misalnya:
+  - `makan malam 45rb`
+  - `ingetin 15 menit lagi angkat jemuran`
+  - `/menu`
+- **Di Group Chat:** Bot tidak akan menyela obrolan anggota grup kecuali dipicu dengan salah satu dari 4 cara berikut:
+  1. **Command `/...`** → contoh: `/menu`, `/btc`, `/rekap bulan`, `/rangkum 12`
+  2. **Prefix `!ai`** → contoh: `!ai catat pengeluaran kas grup 150rb konsumsi rapat`
+  3. **Tag `@mention` bot** → contoh: `@AI bagi rata struk ini ke anggota grup`
+  4. **Reply pesan bot** → balas langsung bubble milik bot untuk melanjutkan diskusi.
+- **Mengetahui Chat ID Grup:** Ketik `/status` di dalam grup untuk melihat `Chat ID` (`120363xxxx@g.us`) bila ingin memasukkannya ke `DEFAULT_CHAT_ID` atau `ALLOWED_CHATS`.
+
+---
+
+### 2. Daftar Perintah Cepat (`/command`)
+
+| Kategori | Perintah | Penjelasan |
+| --- | --- | --- |
+| **Navigasi & Status** | `/help` atau `/start` | Menampilkan panduan lengkap penggunaan bot. |
+| | `/menu` | Membuka **Menu Cepat Interaktif** berupa Poll 1-tap. |
+| | `/status` | Menampilkan `Chat ID`, timezone, dan status langganan jadwal otomatis. |
+| | `/subscribe <btc\|report\|tagihan\|all>` | Mengaktifkan jadwal otomatis di chat/grup ini. |
+| | `/unsubscribe <btc\|report\|tagihan\|all>` | Menonaktifkan jadwal otomatis di chat/grup ini. |
+| **Keuangan** | `/catat <masuk\|keluar> <nominal> <ket>` | Mencatat transaksi cepat (contoh: `/catat keluar 35rb makan siang`). |
+| | `/rekap [hari\|minggu\|bulan]` | Menampilkan ringkasan pemasukan, pengeluaran, selisih, & breakdown kategori. |
+| | `/export [hari\|minggu\|bulan\|semua]` | Mengirim file laporan transaksi `.csv` langsung ke WhatsApp. |
+| | `/reset [hari\|semua]` | Menghapus transaksi setelah disetujui lewat **Poll Konfirmasi 1-Tap**. |
+| | `/chart keuangan [hari\|minggu\|bulan]` | Mengirim gambar grafik pengeluaran per kategori. |
+| **Tagihan & Pengingat** | `/tagihan` | Menampilkan daftar tagihan yang belum dibayar. |
+| | `/bayar <id>` | Menandai tagihan `#id` sudah dibayar (otomatis lanjut siklus bila berulang). |
+| | `/ingatkan` | Menampilkan daftar pengingat dinamis yang masih aktif. |
+| | `/ingatkan hapus <id>` | Menghapus pengingat dinamis `#id`. |
+| **Memori AI** | `/memori` | Melihat semua memori jangka panjang & budget yang disimpan di chat ini. |
+| | `/memori hapus <key>` | Menghapus satu item memori berdasarkan `key`. |
+| **Market & Web** | `/btc` | Analisa harga & indikator teknikal Bitcoin (BTC/USDT) saat ini. |
+| | `/chart btc` | Mengirim gambar grafik candle/harga BTC/USDT + EMA20. |
+| | `/alert` | Melihat daftar crypto price alert yang aktif. |
+| | `/alert <koin> <diatas\|dibawah> <usd>` | Membuat price alert baru (contoh: `/alert BTC diatas 105000`). |
+| | `/alert hapus <id>` | Menghapus price alert `#id`. |
+| | `/cari <pertanyaan>` | Mencari berita/informasi terbaru via Google Search beserta sumbernya. |
+| **Suara (TTS)** | `/suara <pertanyaan>` (alias `/vn`) | Menjawab pertanyaan menggunakan **Voice Note (PTT)** bahasa Indonesia. |
+| **Grup & Voting** | `/poll <Tanya> \| <Opsi 1> \| <Opsi 2> ...` | Membuat poll voting interaktif (minimal 2, maksimal 12 opsi). |
+| | `/hasilpoll` | Melihat hasil perhitungan suara & daftar pemilih poll terakhir. |
+| | `/rangkum [jam]` | Merangkum percakapan grup dalam `1`–`168` jam terakhir (default `24` jam). |
+| | `/anggota` | Menampilkan daftar anggota grup dari GOWA (khusus grup). |
+| **Sekretaris Pribadi** | `/kontak <nama/nomor>` | Mencari kontak WhatsApp (khusus Personal Chat). |
+| | `/jadwalpesan` | Melihat antrean pesan keluar terjadwal (khusus Personal Chat). |
+| | `/jadwalpesan hapus <id>` | Membatalkan pengiriman pesan terjadwal `#id` (khusus Personal Chat). |
+
+---
+
+### 3. Fitur Interaktif (Reaction, Poll, Edit, Unsend)
+
+- **Batalkan Input Salah dalam 1 Detik:**
+  Setiap kali bot mencatat transaksi, tagihan, pengingat, atau jadwal pesan, cukup **tekan tahan balasan bot → beri reaction `🗑️` (atau `❌`)** untuk membatalkan dan menghapusnya dari database.
+- **Lunasi Tagihan Lewat Reaction:**
+  Saat pengingat tagihan masuk, cukup **beri reaction `✅`** pada pesan pengingat tersebut — bot otomatis menandai lunas sekaligus mencatat nominalnya ke pengeluaran hari ini.
+- **Snooze Pengingat:**
+  Saat pengingat berbunyi namun Anda masih sibuk, **beri reaction `⏰`** pada pesan pengingat tersebut untuk menundanya 15 menit lagi.
+- **Koreksi Pesan dengan Edit WhatsApp:**
+  Salah ketik `/catat keluar 500rb kopi` padahal seharusnya `50rb`? Cukup pilih **Edit** pada pesan WhatsApp Anda menjadi `/catat keluar 50rb kopi` — bot otomatis menghapus catatan `500rb`, menggantinya dengan `50rb`, dan memperbarui bubble konfirmasinya.
+- **Tarik Pesan (*Delete for Everyone*):**
+  Jika Anda menghapus pesan perintah yang baru dikirim, bot ikut membatalkan data yang tercatat dan menarik balasannya.
+
+---
+
+### 4. Multimodal (Foto Struk, Voice Note, PDF, Grafik, CSV)
+
+- **Foto Struk / Bukti Transfer:** Kirim gambar struk belanja atau screenshot transfer m-banking (di grup tambahkan caption `!ai` atau `@mention` bot). AI otomatis membaca total nominal, nama toko, dan mencatatnya. Anda juga bisa memberi caption seperti: *"!ai hitung split bill struk ini dan tag Budi serta Andi"*.
+- **Voice Note:** Rekam suara seperti *"Tolong catat pengeluaran bensin lima puluh ribu dan ingatkan rapat jam dua siang nanti"* — Gemini langsung mendengarkan audio dan mengeksekusi kedua tool sekaligus.
+- **PDF Invoice:** Kirim file PDF tagihan listrik/internet untuk dicatat ke daftar `/tagihan` lengkap dengan tanggal jatuh temponya.
+
+---
+
+### 5. Contoh Chat Bahasa Natural
+
+- **Keuangan & Budget:**
+  - *"Tadi beli kopi 25rb dan makan siang 40rb"*
+  - *"Alhamdulillah masuk pembayaran klien 3.5jt"*
+  - *"Ingat budget makan bulanan saya maksimal 2jt"*
+  - *"Pengeluaran minggu ini paling besar di kategori apa? Kirim juga grafiknya"*
+  - *"Export transaksi bulan ini ke file Excel/CSV"*
+- **Tagihan & Pengingat:**
+  - *"Tambahkan tagihan WiFi IndiHome 385rb jatuh tempo tiap tanggal 20"*
+  - *"Ingetin 45 menit lagi matikan oven"*
+  - *"Ingatkan minum vitamin setiap hari jam 08:00"*
+- **Crypto & Berita Real-Time:**
+  - *"Gimana analisa teknikal BTC sekarang? Sesuaikan sama gaya swing trading saya"*
+  - *"Kabari kalau ETH turun di bawah 2400 atau BTC tembus 105000"*
+  - *"Cari berita kenapa market crypto bergerak tajam hari ini"*
+- **Grup, Poll & Sekretaris Pribadi:**
+  - *"!ai rangkum obrolan grup 6 jam terakhir dong"*
+  - *"!ai buatkan poll makan siang besok: Soto Betawi, Ayam Geprek, atau Ramen"*
+  - *"Balas pakai voice note: jelaskan singkat apa itu RSI dalam trading"*
+  - *(Di Personal Chat)* *"Cari kontak Pak Budi lalu jadwalkan pesan besok jam 09:00: Selamat pagi Pak Budi, izin mengingatkan jadwal meeting hari ini."*
+
+---
+
+## Jadwal Otomatis (Scheduler)
+
+Seluruh jadwal berjalan sesuai `TIMEZONE` yang disetel di `.env`:
+
+| Jadwal Cron | Fitur | Keterangan |
+| --- | --- | --- |
+| `* * * * *` (Tiap menit) | Pengingat Dinamis & Pesan Terjadwal | Mengeksekusi pengingat `/ingatkan` dan antrean `/jadwalpesan` yang sudah jatuh tempo. |
+| `*/5 * * * *` (Tiap 5 menit) | Crypto Price Alert | Mengecek harga spot Binance/CoinGecko (tidak melakukan request jaringan bila tidak ada alert aktif). |
+| `0 * * * *` (Tiap jam) | Pengingat Tagihan | Mengecek tagihan H-N / jatuh tempo mulai jam `BILL_REMINDER_HOUR` untuk chat yang berlangganan `tagihan`. |
+| `0 */3 * * *` (Tiap 3 jam) | Analisa Market BTC | Mengirim analisa teknikal BTC otomatis ke chat yang berlangganan `btc`. |
+| `0 23 * * *` (Jam 23:00) | Laporan Keuangan Harian | Mengirim rekap harian + evaluasi AI terhadap memori budget ke chat yang berlangganan `report`. |
+| `0 3 * * *` (Jam 03:00) | Pemeliharaan SQLite | Membersihkan riwayat dedup webhook lama, log grup lama, poll tertutup lama, dan riwayat aksi usang. |
+
+---
+
+## Pengujian & Troubleshooting
+
+### Menjalankan Verifikasi Kode & Unit Test
 ```bash
 pnpm run typecheck
 pnpm test
 pnpm run build
 ```
+
+### Troubleshooting Umum
+
+1. **Jadwal BTC otomatis terkirim, tetapi saat di-chat bot tidak membalas dan tidak ada log di terminal:**
+   - Cek `WHATSAPP_WEBHOOK` di `.env` GOWA — pastikan diakhiri path **`/webhook`** (mis. `https://wabot.domainanda.id/webhook`), bukan hanya domain root.
+   - Pastikan `WAPI_WEBHOOK_SECRET` di bot sama persis dengan `WHATSAPP_WEBHOOK_SECRET` di GOWA.
+2. **Reaction `✅` / `🗑️` atau edit pesan tidak direspons bot:**
+   - Pastikan `WHATSAPP_WEBHOOK_EVENTS` di GOWA sudah menyertakan `message,message.reaction,message.edited,message.revoked` lalu restart service GOWA.
+3. **Error `Could not locate the bindings file (better_sqlite3.node)` saat `pnpm start`:**
+   - Jalankan `pnpm approve-builds` lalu `pnpm rebuild better-sqlite3` di server tersebut (pastikan `build-essential` dan `python3` sudah terpasang).
+4. **Balasan `/suara` terkirim sebagai file lampiran audio, bukan gelombang Voice Note (PTT):**
+   - Install `ffmpeg` pada server/container tempat **GOWA** berjalan (`sudo apt install -y ffmpeg`) agar GOWA dapat melakukan transcoding audio ke Opus PTT WhatsApp.
