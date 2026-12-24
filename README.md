@@ -33,11 +33,11 @@ Dirancang ringan untuk berjalan stabil 24/7 di VPS maupun mini-server seperti **
 - **Isolasi Per Chat:** Seluruh catatan keuangan, tagihan, memori, pengingat, poll, dan langganan jadwal terpisah secara ketat berdasarkan `chat_id`.
 
 ### 2. Pengalaman Interaktif Native WhatsApp (GOWA v10)
-- **Read Receipt, Native Typing Indicator & Status Reaction:** Otomatis menandai pesan terbaca (`✓✓`), mengaktifkan indikator *sedang mengetik...* native WhatsApp (`POST /send/presence` + `POST /send/chat-presence` dengan routing otomatis ke `@lid` untuk personal & `@g.us` untuk grup), serta memberi reaksi `✅` / `❌` saat selesai.
+- **Read Receipt & Native Typing Indicator:** Otomatis menandai pesan terbaca (`✓✓`) dan mengaktifkan indikator *sedang mengetik...* native WhatsApp (`POST /send/presence` + `POST /send/chat-presence` dengan routing otomatis ke `@lid` untuk personal & `@g.us` untuk grup).
 - **1-Tap Reaction Shortcuts (`message.reaction`):**
-  - React `✅` (atau `👍`, `☑️`, `✔️`) pada pengingat/daftar tagihan → tandai tagihan **lunas**, majukan tanggal jatuh tempo berikutnya (bila berulang), dan otomatis catat sebagai pengeluaran.
-  - React `🗑️` (atau `❌`, `✖️`) pada balasan transaksi, tagihan, pengingat, atau pesan terjadwal → langsung **undo / batalkan** data tersebut.
-  - React `⏰` (atau `⏳`, `💤`, `🔁`) pada notifikasi pengingat yang baru berbunyi → **snooze 15 menit**.
+  - React `✅` pada pengingat/daftar tagihan → tandai tagihan **lunas**, majukan tanggal jatuh tempo berikutnya (bila berulang), dan otomatis catat sebagai pengeluaran.
+  - React `❌` pada balasan transaksi, tagihan, pengingat, atau pesan terjadwal → langsung **undo / batalkan** data tersebut.
+  - React `⏰` pada notifikasi pengingat yang baru berbunyi → **snooze 15 menit**.
 - **Sinkronisasi Edit & Tarik Pesan (`message.edited` & `message.revoked`):**
   - **Edit pesan typo di WA:** Bot otomatis membatalkan efek data dari pesan sebelum diedit, memproses ulang teks baru, dan memperbarui balasan bot.
   - **Hapus pesan (*Delete for Everyone*):** Bot otomatis membatalkan transaksi/tagihan/pengingat dari pesan tersebut dan ikut menarik (*revoke*) balasan bot.
@@ -269,7 +269,7 @@ pm2 restart wabot
 ### 3. Fitur Interaktif (Reaction, Poll, Edit, Unsend)
 
 - **Batalkan Input Salah dalam 1 Detik:**
-  Setiap kali bot mencatat transaksi, tagihan, pengingat, atau jadwal pesan, cukup **tekan tahan balasan bot → beri reaction `🗑️` (atau `❌`)** untuk membatalkan dan menghapusnya dari database.
+  Setiap kali bot mencatat transaksi, tagihan, pengingat, atau jadwal pesan, cukup **tekan tahan balasan bot → beri reaction `❌`** untuk membatalkan dan menghapusnya dari database.
 - **Lunasi Tagihan Lewat Reaction:**
   Saat pengingat tagihan masuk, cukup **beri reaction `✅`** pada pesan pengingat tersebut — bot otomatis menandai lunas sekaligus mencatat nominalnya ke pengeluaran hari ini.
 - **Snooze Pengingat:**
@@ -342,7 +342,7 @@ pnpm run build
 1. **Jadwal BTC otomatis terkirim, tetapi saat di-chat bot tidak membalas dan tidak ada log di terminal:**
    - Cek `WHATSAPP_WEBHOOK` di `.env` GOWA — pastikan diakhiri path **`/webhook`** (mis. `https://wabot.domainanda.id/webhook`), bukan hanya domain root.
    - Pastikan `WAPI_WEBHOOK_SECRET` di bot sama persis dengan `WHATSAPP_WEBHOOK_SECRET` di GOWA.
-2. **Reaction `✅` / `🗑️` atau edit pesan tidak direspons bot:**
+2. **Reaction `✅` / `❌` / `⏰` atau edit pesan tidak direspons bot:**
    - Pastikan `WHATSAPP_WEBHOOK_EVENTS` di GOWA sudah menyertakan `message,message.reaction,message.edited,message.revoked` lalu restart service GOWA.
 3. **Error `Could not locate the bindings file (better_sqlite3.node)` saat `pnpm start`:**
    - Jalankan `pnpm approve-builds` lalu `pnpm rebuild better-sqlite3` di server tersebut (pastikan `build-essential` dan `python3` sudah terpasang).

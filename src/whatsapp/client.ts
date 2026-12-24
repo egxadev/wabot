@@ -416,27 +416,6 @@ export class GowaClient {
     }
   }
 
-  async sendReaction(phone: string, messageId: string, emoji: string): Promise<void> {
-    if (!messageId) return;
-    try {
-      const res = await this.fetchImpl(
-        `${this.baseUrl}/message/${encodeURIComponent(messageId)}/reaction`,
-        {
-          method: 'POST',
-          headers: this.jsonHeaders(),
-          signal: AbortSignal.timeout(this.presenceTimeoutMs),
-          body: JSON.stringify({ phone, emoji }),
-        }
-      );
-      if (!res.ok) {
-        const text = await res.text().catch(() => '');
-        console.warn(`[gowa] reaction (${emoji}) failed (${res.status}): ${text}`);
-      }
-    } catch (err) {
-      console.warn(`[gowa] reaction (${emoji}) error:`, err);
-    }
-  }
-
   async updateMessage(
     phone: string,
     messageId: string,

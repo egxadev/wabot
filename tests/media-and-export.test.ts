@@ -44,27 +44,6 @@ describe('generateTransactionsCsv', () => {
 });
 
 describe('GowaClient Fase 1 endpoints', () => {
-  it('sends reaction to POST /message/{id}/reaction', async () => {
-    const mockFetch = vi.fn(async () => new Response(JSON.stringify({ code: 'SUCCESS' }), { status: 200 }));
-    const client = new GowaClient({
-      baseUrl: 'https://wapi.example.com',
-      username: 'u',
-      password: 'p',
-      deviceId: 'dev-1',
-      fetchImpl: mockFetch as unknown as typeof fetch,
-    });
-
-    await client.sendReaction('628111@s.whatsapp.net', 'MSG-123', '⏳');
-    expect(mockFetch).toHaveBeenCalledTimes(1);
-    const [url, init] = mockFetch.mock.calls[0] as unknown as [string, RequestInit];
-    expect(url).toBe('https://wapi.example.com/message/MSG-123/reaction');
-    expect(init.method).toBe('POST');
-    expect(JSON.parse(String(init.body))).toEqual({
-      phone: '628111@s.whatsapp.net',
-      emoji: '⏳',
-    });
-  });
-
   it('uploads file via multipart POST /send/file', async () => {
     const mockFetch = vi.fn(
       async () =>

@@ -248,7 +248,7 @@ describe('Paket 3: Gemini TTS Voice Note PTT & Personal Secretary', () => {
     });
     expect(getDueScheduledMessages(db, '2026-12-25T02:05:00.000Z')).toHaveLength(1);
 
-    // React 🗑️ on confirmation message W-2 -> cancels scheduled outbound message!
+    // React ❌ on confirmation message W-2 -> cancels scheduled outbound message!
     await postWebhook({
       event: 'message.reaction',
       timestamp: 9002,
@@ -257,7 +257,7 @@ describe('Paket 3: Gemini TTS Voice Note PTT & Personal Secretary', () => {
         chat_id: ownerChat,
         from: ownerChat,
         is_from_me: false,
-        reaction: '🗑️',
+        reaction: '❌',
         reacted_message_id: 'W-2',
       },
     });

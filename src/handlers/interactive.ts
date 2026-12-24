@@ -33,9 +33,9 @@ interface InteractiveDeps {
   config: AppConfig;
 }
 
-const UNDO_EMOJIS = new Set(['🗑️', '🗑', '❌', '✖️', '✖']);
-const PAY_BILL_EMOJIS = new Set(['✅', '☑️', '✔️', '👍']);
-const SNOOZE_EMOJIS = new Set(['⏰', '⏳', '💤', '🔁']);
+const UNDO_EMOJI = '❌';
+const PAY_BILL_EMOJI = '✅';
+const SNOOZE_EMOJI = '⏰';
 
 export function rollbackEntities(
   db: AppDatabase,
@@ -87,7 +87,7 @@ function formatRollbackSummary(counts: {
   if (counts.scheduledMessages > 0) {
     parts.push(`${counts.scheduledMessages} pesan terjadwal`);
   }
-  return `🗑️ _Dibatalkan via reaction (${parts.join(', ')} dihapus)._`;
+  return `❌ _Dibatalkan via reaction (${parts.join(', ')} dihapus)._`;
 }
 
 export async function handleReactionEvent(
@@ -109,8 +109,8 @@ export async function handleReactionEvent(
   const actions = getActionsByBotMessageId(db, chatId, targetBotWaId);
   if (actions.length === 0) return;
 
-  // 1. Undo / Delete created entities (🗑️ / ❌)
-  if (UNDO_EMOJIS.has(emoji)) {
+  // 1. Undo / Delete created entities (❌)
+  if (emoji === UNDO_EMOJI) {
     const undoable = actions.filter(
       (a) =>
         a.entity_type === 'transaction' ||
@@ -139,7 +139,7 @@ export async function handleReactionEvent(
   }
 
   // 2. Mark bill paid (+ auto-log expense) via ✅
-  if (PAY_BILL_EMOJIS.has(emoji)) {
+  if (emoji === PAY_BILL_EMOJI) {
     const billIds = Array.from(
       new Set(
         actions
@@ -199,7 +199,7 @@ export async function handleReactionEvent(
       lines.push(`• Jatuh tempo berikutnya: *${res.nextDueDate}*`);
     }
     if (loggedTxId !== null) {
-      lines.push('_React 🗑️ untuk batalkan pencatatan pengeluaran._');
+      lines.push('_React ❌ untuk batalkan pencatatan pengeluaran._');
     }
     const confirmText = lines.join('\n');
 
@@ -229,7 +229,7 @@ export async function handleReactionEvent(
   }
 
   // 3. Snooze fired reminder (+15 minutes) via ⏰
-  if (SNOOZE_EMOJIS.has(emoji)) {
+  if (emoji === SNOOZE_EMOJI) {
     const remAction = actions.find(
       (a) =>
         (a.entity_type === 'fired_reminder' || a.entity_type === 'reminder') &&
@@ -252,7 +252,7 @@ export async function handleReactionEvent(
       '⏰ *Pengingat di-snooze 15 menit*',
       `• *${snoozed.message}*`,
       `• Jadwal baru: *${localStr}*`,
-      '_React 🗑️ untuk batalkan snooze._',
+      '_React ❌ untuk batalkan snooze._',
     ].join('\n');
 
     const edited = await gowa.updateMessage(chatId, targetBotWaId, snoozeText);

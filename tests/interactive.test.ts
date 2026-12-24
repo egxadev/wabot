@@ -87,7 +87,13 @@ describe('Paket Interaktif Inti: live progress, read receipt, reactions, edit, r
     );
 
     const app = new Hono();
-    registerWebhookRoutes(app, { db, gowa, ai: fakeAi, assistant, config });
+    const webhook = registerWebhookRoutes(app, {
+      db,
+      gowa,
+      ai: fakeAi,
+      assistant,
+      config,
+    });
 
     const postWebhook = async (eventObj: Record<string, unknown>) => {
       const raw = JSON.stringify(eventObj);
@@ -101,11 +107,11 @@ describe('Paket Interaktif Inti: live progress, read receipt, reactions, edit, r
       });
     };
 
-    return { app, calls, postWebhook };
+    return { app, calls, postWebhook, waitForIdle: webhook.waitForIdle };
   }
 
   it('sends read receipt, sets online presence, and routes typing presence to @lid for 1:1 and @g.us for group', async () => {
-    const { calls, postWebhook } = setupTestApp('Halo Ega, siap membantu!');
+    const { calls, postWebhook, waitForIdle } = setupTestApp('Halo Ega, siap membantu!');
 
     const res = await postWebhook({
       event: 'message',
@@ -119,14 +125,7 @@ describe('Paket Interaktif Inti: live progress, read receipt, reactions, edit, r
       },
     });
     expect(res.status).toBe(200);
-
-    await vi.waitFor(() => {
-      expect(
-        calls.some(
-          (c) => c.url.endsWith('/message/U-PROGRESS-1/reaction') && c.body.emoji === '✅'
-        )
-      ).toBe(true);
-    });
+    await waitForIdle();
 
     // Read receipt & online presence called BEFORE chat-presence start
     const presenceIdx = calls.findIndex(
@@ -153,10 +152,8 @@ describe('Paket Interaktif Inti: live progress, read receipt, reactions, edit, r
     expect(startIdx).toBeGreaterThan(presenceIdx);
     expect(stopIdx).toBeGreaterThan(startIdx);
     expect(sendIdx).toBeGreaterThan(startIdx);
-    // No ⏳ reaction sent that would cancel WhatsApp typing indicator
-    expect(
-      calls.some((c) => c.url.includes('/reaction') && c.body.emoji === '⏳')
-    ).toBe(false);
+    // No ⏳ or ✅ reaction sent on normal replies
+    expect(calls.some((c) => c.url.includes('/reaction'))).toBe(false);
 
     // Group chat must keep group JID (@g.us) even when sender has from_lid
     const groupJid = '120363432881947711@g.us';
@@ -171,13 +168,7 @@ describe('Paket Interaktif Inti: live progress, read receipt, reactions, edit, r
         body: '!ai halo grup',
       },
     });
-    await vi.waitFor(() => {
-      expect(
-        calls.some(
-          (c) => c.url.endsWith('/message/G-TYPING-1/reaction') && c.body.emoji === '✅'
-        )
-      ).toBe(true);
-    });
+    await waitForIdle();
     expect(
       calls.some(
         (c) =>
@@ -186,10 +177,11 @@ describe('Paket Interaktif Inti: live progress, read receipt, reactions, edit, r
           c.body.action === 'start'
       )
     ).toBe(true);
+    expect(calls.some((c) => c.url.includes('/reaction'))).toBe(false);
   });
 
-  it('undoes created transaction when user reacts with 🗑️', async () => {
-    const { calls, postWebhook } = setupTestApp();
+  it('undoes created transaction only when user reacts with ❌', async () => {
+    const { calls, postWebhook, waitForIdle } = setupTestApp();
 
     await postWebhook({
       event: 'message',
@@ -201,12 +193,26 @@ describe('Paket Interaktif Inti: live progress, read receipt, reactions, edit, r
         body: '/catat keluar 50rb bensin pertamax',
       },
     });
+    await waitForIdle();
+    expect(listTransactions(db, chatId)).toHaveLength(1);
 
-    await vi.waitFor(() => {
-      expect(listTransactions(db, chatId)).toHaveLength(1);
+    // Other emojis (e.g. 🗑️) are ignored
+    await postWebhook({
+      event: 'message.reaction',
+      timestamp: 1000,
+      payload: {
+        id: 'REACT-IGNORED',
+        chat_id: chatId,
+        from: chatId,
+        is_from_me: false,
+        reaction: '🗑️',
+        reacted_message_id: 'BOT-MSG-1',
+      },
     });
+    await waitForIdle();
+    expect(listTransactions(db, chatId)).toHaveLength(1);
 
-    // User reacts 🗑️ on BOT-MSG-1
+    // User reacts ❌ on BOT-MSG-1
     await postWebhook({
       event: 'message.reaction',
       timestamp: 1001,
@@ -215,14 +221,12 @@ describe('Paket Interaktif Inti: live progress, read receipt, reactions, edit, r
         chat_id: chatId,
         from: chatId,
         is_from_me: false,
-        reaction: '🗑️',
+        reaction: '❌',
         reacted_message_id: 'BOT-MSG-1',
       },
     });
-
-    await vi.waitFor(() => {
-      expect(listTransactions(db, chatId)).toHaveLength(0);
-    });
+    await waitForIdle();
+    expect(listTransactions(db, chatId)).toHaveLength(0);
 
     const editCall = calls.find((c) => c.url.endsWith('/message/BOT-MSG-1/update'));
     expect(editCall).toBeDefined();

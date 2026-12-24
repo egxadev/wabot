@@ -412,7 +412,7 @@ export async function handlePollVoteEvent(
         const localStr = formatUtcIsoToLocal(sendAtUtc, config.timezone);
         const confirmSent = await gowa.sendMessage({
           phone: chatId,
-          message: `✅ Pesan ke *${targetLabel}* dijadwalkan pada *${localStr}* (#${scheduled.id}).\n_React 🗑️ untuk batalkan, atau cek \`/jadwalpesan\`._`,
+          message: `✅ Pesan ke *${targetLabel}* dijadwalkan pada *${localStr}* (#${scheduled.id}).\n_React ❌ untuk batalkan, atau cek \`/jadwalpesan\`._`,
           reply_message_id: pollWaId,
         });
         if (confirmSent.messageId) {

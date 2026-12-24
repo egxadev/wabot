@@ -117,7 +117,7 @@ const HELP_TEXT = [
   '',
   '*Shortcut Reaction & Edit Interaktif:*',
   '• React `✅` pada pengingat tagihan → tandai lunas & catat pengeluaran',
-  '• React `🗑️` pada balasan transaksi/tagihan/pengingat → undo/batalkan',
+  '• React `❌` pada balasan transaksi/tagihan/pengingat → undo/batalkan',
   '• React `⏰` pada notifikasi pengingat → snooze 15 menit',
   '• Edit atau hapus pesanmu → bot otomatis mengoreksi / membatalkan',
   '',
@@ -354,7 +354,7 @@ export async function handleCommand(ctx: CommandContext): Promise<string | null>
       ctx.onEntityCreated?.({ entityType: 'transaction', entityId: tx.id });
 
       const label = type === 'income' ? 'Pemasukan' : 'Pengeluaran';
-      return `✅ *${label} dicatat* (#${tx.id})\n• Nominal: *${formatIDR(tx.amount)}*\n• Keterangan: ${tx.description}\n• Tanggal: ${tx.occurred_date}\n_React 🗑️ untuk batalkan._`;
+      return `✅ *${label} dicatat* (#${tx.id})\n• Nominal: *${formatIDR(tx.amount)}*\n• Keterangan: ${tx.description}\n• Tanggal: ${tx.occurred_date}\n_React ❌ untuk batalkan._`;
     }
 
     case '/rekap': {

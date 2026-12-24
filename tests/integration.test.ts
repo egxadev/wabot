@@ -122,7 +122,13 @@ describe('HTTP /webhook and AssistantService integration', () => {
     const assistant = new AssistantService(db, fakeAi, gowa, config.geminiModel, config.timezone);
 
     const app = new Hono();
-    registerWebhookRoutes(app, { db, gowa, ai: fakeAi, assistant, config });
+    const webhook = registerWebhookRoutes(app, {
+      db,
+      gowa,
+      ai: fakeAi,
+      assistant,
+      config,
+    });
 
     // 1. Rejects oversized payload (> 1 MB)
     const hugeRes = await app.request('/webhook', {
@@ -167,11 +173,10 @@ describe('HTTP /webhook and AssistantService integration', () => {
     });
     expect(okRes.status).toBe(200);
 
-    // Wait briefly for queued async processing
-    await vi.waitFor(() => {
-      expect(calls.some((c) => c.url.endsWith('/send/message'))).toBe(true);
-      expect(calls.some((c) => c.url.endsWith('/reaction') && c.body.emoji === '✅')).toBe(true);
-    });
+    // Wait for queued async processing to finish
+    await webhook.waitForIdle();
+    expect(calls.some((c) => c.url.endsWith('/send/message'))).toBe(true);
+    expect(calls.some((c) => c.url.endsWith('/reaction') && c.body.emoji === '✅')).toBe(false);
 
     const txs = listTransactions(db, chatId);
     expect(txs).toHaveLength(1);
@@ -219,14 +224,7 @@ describe('HTTP /webhook and AssistantService integration', () => {
     await postGroup('G-3', '!ai halo bot');
 
     // Wait for G-2 & G-3 queued background handlers to finish before afterEach closes db
-    await vi.waitFor(() => {
-      const doneReactions = calls.filter(
-        (c) =>
-          c.url.includes('/message/G-3/reaction') &&
-          c.body.emoji === '✅'
-      );
-      expect(doneReactions).toHaveLength(1);
-    });
+    await webhook.waitForIdle();
 
     const logs = getRecentGroupLogs(db, groupId);
     expect(logs.map((l) => l.content)).toEqual(['Besok rapat jam 10 pagi ya']);

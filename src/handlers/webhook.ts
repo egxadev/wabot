@@ -377,7 +377,6 @@ async function processIncomingMessage(
     createdEntities.push(entity);
   };
 
-  let succeeded = false;
   let typingStopped = false;
   const stopTypingOnce = async () => {
     if (typingStopped) return;
@@ -457,8 +456,8 @@ async function processIncomingMessage(
       );
     }
 
-    if (createdEntities.length > 0 && !replyText.includes('🗑️')) {
-      replyText = `${replyText}\n\n_React 🗑️ untuk batalkan._`;
+    if (createdEntities.length > 0 && !replyText.includes('_React ❌')) {
+      replyText = `${replyText}\n\n_React ❌ untuk batalkan._`;
     }
     if (options.isEdited) {
       replyText = `${replyText}\n_(diperbarui)_`;
@@ -475,7 +474,6 @@ async function processIncomingMessage(
     // Commands like /menu, /poll, /reset already dispatched a native Poll directly and returned ''
     if (replyText === '') {
       await stopTypingOnce();
-      succeeded = true;
       console.log(
         `[webhook] Handled native poll command id=${targetUserWaId} chat=${chatId} durationMs=${Date.now() - startedAt}`
       );
@@ -526,7 +524,6 @@ async function processIncomingMessage(
       });
     }
 
-    succeeded = true;
     console.log(
       `[webhook] Replied id=${targetUserWaId} chat=${chatId} via=${via} sentId=${finalBotMessageId ?? '-'} durationMs=${Date.now() - startedAt}`
     );
@@ -569,7 +566,6 @@ async function processIncomingMessage(
     }
   } finally {
     await stopTypingOnce();
-    await gowa.sendReaction(chatId, targetUserWaId, succeeded ? '✅' : '❌');
   }
 }
 
