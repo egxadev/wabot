@@ -5,6 +5,7 @@ import {
   listTransactionsForExport,
   type Transaction,
 } from '../db/transactions.js';
+import { getSubscription, RESPONSE_STYLE_META } from '../db/chats.js';
 import { listMemories } from '../db/memories.js';
 import type { GowaClient } from '../whatsapp/client.js';
 import { formatIDR, getMonthStart } from '../utils/date.js';
@@ -85,8 +86,11 @@ export async function buildDailyReport(
         ? `Preferensi/Budget user: ${memories.map((m) => `${m.key}=${m.value}`).join('; ')}`
         : '';
 
+    const styleRule =
+      RESPONSE_STYLE_META[getSubscription(db, chatId).response_style].promptRule;
     const prompt = [
-      'Berikan 1-2 kalimat insight atau saran singkat yang ramah dalam bahasa Indonesia untuk laporan keuangan harian ini.',
+      'Berikan 1-2 kalimat insight atau komentar singkat dalam bahasa Indonesia untuk laporan keuangan harian ini.',
+      styleRule,
       'Jika user menyimpan informasi budget di preferensi, cek apakah pengeluaran bulan ini mendekati atau melewati budget tersebut.',
       'Jangan ulangi daftar transaksi, cukup beri komentar/evaluasi singkat. Tanpa markdown heading.',
       `Data hari ini: Pemasukan=${summary.totalIncome}, Pengeluaran=${summary.totalExpense}, Selisih=${summary.balance}, Kategori=${JSON.stringify(summary.byCategory)}`,

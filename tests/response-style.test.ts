@@ -35,6 +35,8 @@ describe('response style per chat', () => {
     expect(parseResponseStyle('professional')).toBe('profesional');
     expect(parseResponseStyle('formal')).toBe('profesional');
     expect(parseResponseStyle('santai')).toBe('kasual');
+    expect(parseResponseStyle('gen z')).toBe('kasual');
+    expect(parseResponseStyle('gaul')).toBe('kasual');
     expect(parseResponseStyle('to the point')).toBe('to_the_point');
     expect(parseResponseStyle('singkat')).toBe('to_the_point');
     expect(parseResponseStyle('jenaka')).toBe('humoris');

@@ -176,9 +176,9 @@ export async function handleCommand(ctx: CommandContext): Promise<string | null>
         return [
           'Gaya bahasa tidak dikenal. Pilih salah satu:',
           '• `profesional` — Formal, sopan, terstruktur',
-          '• `kasual` — Santai, ramah, hangat',
+          '• `kasual` — Santai ala Gen Z, luwes, nggak kaku',
           '• `to_the_point` — Singkat, padat, langsung inti',
-          '• `humoris` — Jenaka dengan humor ringan',
+          '• `humoris` — Santai ala Gen Z, receh & roasting tipis-tipis',
           '',
           '_Ketik `/gaya` tanpa argumen untuk memilih lewat Poll 1-tap._',
         ].join('\n');

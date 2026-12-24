@@ -586,7 +586,7 @@ export const TOOL_DECLARATIONS: FunctionDeclaration[] = [
           type: 'string',
           enum: ['profesional', 'kasual', 'to_the_point', 'humoris'],
           description:
-            'profesional (formal & sopan), kasual (santai & ramah), to_the_point (singkat & langsung inti), humoris (jenaka & ringan).',
+            'profesional (formal & sopan), kasual (santai ala Gen Z & nggak kaku), to_the_point (singkat & langsung inti), humoris (santai ala Gen Z, receh & witty).',
         },
       },
       required: ['style'],

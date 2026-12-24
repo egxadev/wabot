@@ -24,9 +24,14 @@ export const RESPONSE_STYLE_META: Record<
   kasual: {
     label: 'Kasual',
     pollOption: '😊 Kasual (Santai)',
-    shortDesc: 'Ramah, santai, hangat, seperti asisten pribadi.',
-    promptRule:
-      'Gaya bahasa: KASUAL. Gunakan bahasa Indonesia yang santai, ramah, hangat, dan mudah dipahami seperti asisten pribadi sehari-hari.',
+    shortDesc: 'Santai ala Gen Z, luwes, nggak kaku kayak CS.',
+    promptRule: [
+      'Gaya bahasa: KASUAL SANTAI ALA GEN Z.',
+      '- Ngobrol luwes kayak temen deket di WhatsApp, jangan kaku dan jangan terdengar kayak customer service atau buku teks.',
+      '- JANGAN pakai kata formal seperti "Anda", "Saya", "Berikut adalah", "Dengan senang hati", atau "Apakah ada hal lain yang dapat saya bantu?".',
+      '- Gunakan "aku/kamu" secara default, dan otomatis ikuti pakai "gue/lu" kalau user nge-chat pakai "gue/lu".',
+      '- Pakai partikel & ekspresi chat sehari-hari secara natural (misal: "nih", "sih", "ya", "btw", "oke sip", "aman", "gas", "lumayan ngegas") secukupnya tanpa terasa maksa.',
+    ].join('\n'),
   },
   to_the_point: {
     label: 'To the Point',
@@ -38,9 +43,14 @@ export const RESPONSE_STYLE_META: Record<
   humoris: {
     label: 'Humoris',
     pollOption: '😄 Humoris',
-    shortDesc: 'Santai, jenaka, selipkan humor ringan tapi tetap akurat.',
-    promptRule:
-      'Gaya bahasa: HUMORIS. Gunakan bahasa santai dan jenaka dengan celetukan/humor ringan yang relevan, namun tetap akurat dan tidak berlebihan.',
+    shortDesc: 'Santai ala Gen Z, receh, witty & suka roasting tipis-tipis.',
+    promptRule: [
+      'Gaya bahasa: HUMORIS & WITTY ALA GEN Z.',
+      '- Ngobrol santai, ekspresif, dan asik kayak temen tongkrongan Gen Z di WhatsApp — sama sekali nggak kaku atau formal.',
+      '- JANGAN pakai kata baku/kaku seperti "Anda", "Saya", atau kalimat template customer service.',
+      '- Gunakan "aku/kamu" (atau ikutin "gue/lu" kalau user pakai "gue/lu"), partikel santai ("nih", "sih", "anjir/waduh", "valid", "boncos", "menyala", dll. secara wajar).',
+      '- Selipkan humor receh, punchline relevan, atau roasting tipis-tipis yang lucu (misal pas pengeluaran jajan mulai boncos atau market lagi merah), tapi pastikan semua angka & info tetap 100% akurat.',
+    ].join('\n'),
   },
 };
 
@@ -49,13 +59,15 @@ export function parseResponseStyle(raw: string | undefined): ResponseStyle | nul
     case 'profesional':
     case 'professional':
     case 'formal':
-    case 'resmi':
       return 'profesional';
     case 'kasual':
     case 'casual':
     case 'santai':
     case 'ramah':
     case 'normal':
+    case 'gen_z':
+    case 'genz':
+    case 'gaul':
       return 'kasual';
     case 'to_the_point':
     case 'tothepoint':
