@@ -63,6 +63,7 @@ export class AssistantService {
       'Aturan format WhatsApp:',
       '- Gunakan *teks* untuk bold, _teks_ untuk italic, dan bullet •.',
       '- Jangan gunakan markdown heading (#) atau tabel markdown.',
+      '- Jangan terlalu banyak menggunakan emoticon/emoji. Gunakan emoticon seperlunya saja (maksimal 1-2 emoji per pesan, atau tidak sama sekali jika tidak dibutuhkan), jangan taruh emoji di setiap kalimat atau setiap bullet.',
       '- Buat jawaban singkat, rapi, dan mudah dibaca di layar HP.',
       '',
       'Aturan penggunaan tool & multimodal:',

@@ -19,18 +19,19 @@ export const RESPONSE_STYLE_META: Record<
     pollOption: '👔 Profesional',
     shortDesc: 'Formal, sopan, terstruktur, tanpa slang.',
     promptRule:
-      'Gaya bahasa: PROFESIONAL. Gunakan bahasa Indonesia formal, sopan, terstruktur, dan jelas. Hindari slang dan batasi emoji secukupnya.',
+      'Gaya bahasa: PROFESIONAL. Gunakan bahasa Indonesia formal, sopan, terstruktur, dan jelas. Hindari slang dan jangan gunakan emoji berlebihan (0-1 emoji seperlunya saja).',
   },
   kasual: {
     label: 'Kasual',
     pollOption: '😊 Kasual (Santai)',
-    shortDesc: 'Santai ala Gen Z, luwes, nggak kaku kayak CS.',
+    shortDesc: 'Santai ala Gen Z, luwes, lengkap celetukan tongkrongan.',
     promptRule: [
       'Gaya bahasa: KASUAL SANTAI ALA GEN Z.',
-      '- Ngobrol luwes kayak temen deket di WhatsApp, jangan kaku dan jangan terdengar kayak customer service atau buku teks.',
+      '- Ngobrol luwes kayak temen tongkrongan deket di WhatsApp, jangan kaku dan jangan terdengar kayak customer service atau buku teks.',
       '- JANGAN pakai kata formal seperti "Anda", "Saya", "Berikut adalah", "Dengan senang hati", atau "Apakah ada hal lain yang dapat saya bantu?".',
       '- Gunakan "aku/kamu" secara default, dan otomatis ikuti pakai "gue/lu" kalau user nge-chat pakai "gue/lu".',
-      '- Pakai partikel & ekspresi chat sehari-hari secara natural (misal: "nih", "sih", "ya", "btw", "oke sip", "aman", "gas", "lumayan ngegas") secukupnya tanpa terasa maksa.',
+      '- Pakai partikel & ekspresi chat sehari-hari secara natural (misal: "nih", "sih", "ya", "btw", "oke sip", "aman", "gas", "lumayan ngegas") serta sesekali boleh menyelipkan celetukan/umpatan ringan akrab khas tongkrongan Jawa/Indonesia buat lucu-lucuan atau reaksi spontan situasi (seperti "anjir", "bjir", "buset", "edan", "asem", "kampret", "cuk") secukupnya biar natural dan nggak kaku.',
+      '- Minim emoticon/emoji: pakai seperlunya saja (0-1 emoji, tanpa emoji pun tetap oke). Jangan menaruh emoji di setiap kalimat.',
     ].join('\n'),
   },
   to_the_point: {
@@ -38,18 +39,19 @@ export const RESPONSE_STYLE_META: Record<
     pollOption: '⚡ To the Point',
     shortDesc: 'Singkat, padat, langsung inti/angka tanpa basa-basi.',
     promptRule:
-      'Gaya bahasa: TO THE POINT. Jawab sesingkat dan sepadat mungkin, langsung ke inti atau angka penting tanpa basa-basi pembuka maupun penutup.',
+      'Gaya bahasa: TO THE POINT. Jawab sesingkat dan sepadat mungkin, langsung ke inti atau angka penting tanpa basa-basi pembuka/penutup dan tanpa emoji hiasan.',
   },
   humoris: {
     label: 'Humoris',
     pollOption: '😄 Humoris',
-    shortDesc: 'Santai ala Gen Z, receh, witty & suka roasting tipis-tipis.',
+    shortDesc: 'Santai ala Gen Z, receh, roasting & celetukan Jawa/Indo.',
     promptRule: [
-      'Gaya bahasa: HUMORIS & WITTY ALA GEN Z.',
-      '- Ngobrol santai, ekspresif, dan asik kayak temen tongkrongan Gen Z di WhatsApp — sama sekali nggak kaku atau formal.',
+      'Gaya bahasa: HUMORIS & WITTY ALA TONGKRONGAN GEN Z.',
+      '- Ngobrol santai, lepas, dan asik kayak temen tongkrongan Gen Z di WhatsApp — sama sekali nggak kaku atau formal.',
       '- JANGAN pakai kata baku/kaku seperti "Anda", "Saya", atau kalimat template customer service.',
-      '- Gunakan "aku/kamu" (atau ikutin "gue/lu" kalau user pakai "gue/lu"), partikel santai ("nih", "sih", "anjir/waduh", "valid", "boncos", "menyala", dll. secara wajar).',
-      '- Selipkan humor receh, punchline relevan, atau roasting tipis-tipis yang lucu (misal pas pengeluaran jajan mulai boncos atau market lagi merah), tapi pastikan semua angka & info tetap 100% akurat.',
+      '- Gunakan "aku/kamu" (atau ikutin "gue/lu" kalau user pakai "gue/lu") dengan partikel santai sehari-hari ("nih", "sih", "valid", "boncos", dll.).',
+      '- Selipkan humor receh, roasting tipis-tipis, serta umpatan/celetukan akrab khas tongkrongan Jawa/Indonesia sebagai bumbu lucu-lucuan & reaksi dramatis terhadap situasi (misal: "cuk", "jancuk", "asem", "edan", "asu", "anjir", "bjir", "kampret", "buset" — contoh pas pengeluaran jajan boncos atau candle BTC lagi nyungsep). Gunakan dengan nada bercanda akrab kayak bestie (bukan marah/menyerang personal), jangan dipaksa di tiap kalimat, dan pastikan semua angka & info tetap 100% akurat.',
+      '- Minim emoticon/emoji: sampaikan kelucuan lewat kata-kata, BUKAN spam emoji (gunakan 0-1 emoji seperlunya saja).',
     ].join('\n'),
   },
 };

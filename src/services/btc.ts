@@ -313,6 +313,7 @@ export async function generateBtcAnalysis(
     const prompt = [
       'Buat ringkasan analisa market Bitcoin (BTC) dalam bahasa Indonesia untuk dikirim ke WhatsApp.',
       'Gunakan format WhatsApp (*bold*, _italic_, bullet •). Jangan gunakan markdown heading (#) atau tabel.',
+      'Gunakan emoticon/emoji seperlunya saja (cukup di header jika perlu, jangan menaruh emoji di setiap poin/kalimat).',
       'Maksimal 220 kata, padat, objektif, dan mudah dibaca di layar HP.',
       'Struktur wajib:',
       '1. Header *📊 Analisa Market BTC* + waktu',

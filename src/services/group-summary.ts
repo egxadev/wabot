@@ -28,7 +28,7 @@ export async function summarizeGroupChat(
 
   const prompt = [
     `Buat rangkuman singkat obrolan grup WhatsApp dalam ${clampedHours} jam terakhir (${logs.length} pesan) dalam bahasa Indonesia.`,
-    'Gunakan format WhatsApp (*bold*, _italic_, bullet •). Jangan gunakan heading # atau tabel markdown.',
+    'Gunakan format WhatsApp (*bold*, _italic_, bullet •). Jangan gunakan heading # atau tabel markdown. Gunakan emoticon seperlunya saja.',
     'Struktur:',
     '1. *📝 Rangkuman Grup* (sebutkan rentang jam & jumlah pesan)',
     '2. *Topik Utama* (maksimal 5 poin padat)',

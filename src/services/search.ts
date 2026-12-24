@@ -53,7 +53,7 @@ export async function searchWebWithGemini(
 
   const prompt = [
     `Waktu saat ini: ${getCurrentDateTimeString(timeZone)} (${timeZone}).`,
-    'Jawab pertanyaan berikut menggunakan informasi terbaru dari Google Search dalam bahasa Indonesia yang ringkas, faktual, dan format WhatsApp (*bold*, _italic_, bullet •, tanpa heading # atau tabel markdown).',
+    'Jawab pertanyaan berikut menggunakan informasi terbaru dari Google Search dalam bahasa Indonesia yang ringkas, faktual, minim emoticon (seperlunya saja), dan format WhatsApp (*bold*, _italic_, bullet •, tanpa heading # atau tabel markdown).',
     `Pertanyaan: ${cleanQuery}`,
   ].join('\n');
 
