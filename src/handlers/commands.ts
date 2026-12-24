@@ -364,8 +364,7 @@ export async function handleCommand(ctx: CommandContext): Promise<string | null>
         ctx.chatId,
         range.label,
         range.startDate ?? today,
-        range.endDate ?? today,
-        true
+        range.endDate ?? today
       );
     }
 

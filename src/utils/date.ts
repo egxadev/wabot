@@ -1,13 +1,13 @@
 export type Recurrence = 'none' | 'weekly' | 'monthly' | 'yearly';
 export type ReminderRecurrence = 'none' | 'daily' | 'weekly' | 'monthly';
 
-export function getTodayDate(timeZone: string, now: Date = new Date()): string {
+export function getTodayDate(timeZone: string): string {
   return new Intl.DateTimeFormat('en-CA', {
     timeZone,
     year: 'numeric',
     month: '2-digit',
     day: '2-digit',
-  }).format(now);
+  }).format(new Date());
 }
 
 function getTimeZoneOffsetMs(date: Date, timeZone: string): number {
@@ -96,23 +96,23 @@ export function advanceReminderUtcIso(
   return localDateTimeToUtcIso(`${nextDate} ${timePart}`, timeZone);
 }
 
-export function getCurrentHour(timeZone: string, now: Date = new Date()): number {
+export function getCurrentHour(timeZone: string): number {
   const parts = new Intl.DateTimeFormat('en-GB', {
     timeZone,
     hour: '2-digit',
     hour12: false,
-  }).formatToParts(now);
+  }).formatToParts(new Date());
   const hourStr = parts.find((p) => p.type === 'hour')?.value ?? '0';
   const hour = Number.parseInt(hourStr, 10);
   return hour === 24 ? 0 : hour;
 }
 
-export function getCurrentDateTimeString(timeZone: string, now: Date = new Date()): string {
+export function getCurrentDateTimeString(timeZone: string): string {
   return new Intl.DateTimeFormat('id-ID', {
     timeZone,
     dateStyle: 'full',
     timeStyle: 'short',
-  }).format(now);
+  }).format(new Date());
 }
 
 function parseIsoDate(dateStr: string): { year: number; month: number; day: number } {

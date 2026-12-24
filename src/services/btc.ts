@@ -303,10 +303,9 @@ function formatRawBtcSnapshot(
 export async function generateBtcAnalysis(
   ai: GoogleGenAI,
   model: string,
-  timeZone: string,
-  fetchImpl: typeof fetch = fetch
+  timeZone: string
 ): Promise<string> {
-  const snapshot = await fetchBtcMarketSnapshot(fetchImpl);
+  const snapshot = await fetchBtcMarketSnapshot();
   const rawSummary = formatRawBtcSnapshot(snapshot, timeZone);
 
   try {

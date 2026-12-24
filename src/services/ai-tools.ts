@@ -672,7 +672,7 @@ export async function executeAssistantTool(
         endDate = range.endDate ?? today;
         label = range.label;
       }
-      const report = formatFinanceReport(db, ctx.chatId, label, startDate, endDate, true);
+      const report = formatFinanceReport(db, ctx.chatId, label, startDate, endDate);
       return { success: true, report };
     }
 

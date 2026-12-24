@@ -213,14 +213,9 @@ export function getPollVotes(
   }));
 }
 
-export function pruneOldPolls(
-  db: AppDatabase,
-  options: { maxAgeDays?: number; now?: Date } = {}
-): number {
-  const maxAgeDays = options.maxAgeDays ?? 14;
-  const now = options.now ?? new Date();
+export function pruneOldPolls(db: AppDatabase): number {
   const cutoffIso = new Date(
-    now.getTime() - maxAgeDays * 24 * 60 * 60 * 1000
+    Date.now() - 14 * 24 * 60 * 60 * 1000
   ).toISOString();
 
   const expiredPolls = db

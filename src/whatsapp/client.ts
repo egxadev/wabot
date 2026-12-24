@@ -17,10 +17,11 @@ interface GowaClientOptions {
   password: string;
   deviceId: string;
   fetchImpl?: typeof fetch;
-  sendTimeoutMs?: number;
-  presenceTimeoutMs?: number;
-  downloadTimeoutMs?: number;
 }
+
+const SEND_TIMEOUT_MS = 15_000;
+const PRESENCE_TIMEOUT_MS = 5_000;
+const DOWNLOAD_TIMEOUT_MS = 20_000;
 
 export const DEFAULT_MAX_MEDIA_BYTES = 15 * 1024 * 1024; // 15 MB
 export const MAX_WHATSAPP_TEXT_LENGTH = 3800;
@@ -104,9 +105,6 @@ export class GowaClient {
   private readonly authHeader: string;
   private readonly deviceId: string;
   private readonly fetchImpl: typeof fetch;
-  private readonly sendTimeoutMs: number;
-  private readonly presenceTimeoutMs: number;
-  private readonly downloadTimeoutMs: number;
 
   constructor(options: GowaClientOptions) {
     this.baseUrl = options.baseUrl.replace(/\/+$/, '');
@@ -114,9 +112,6 @@ export class GowaClient {
     this.authHeader = `Basic ${Buffer.from(`${options.username}:${options.password}`).toString('base64')}`;
     this.deviceId = options.deviceId;
     this.fetchImpl = options.fetchImpl ?? fetch;
-    this.sendTimeoutMs = options.sendTimeoutMs ?? 15_000;
-    this.presenceTimeoutMs = options.presenceTimeoutMs ?? 5_000;
-    this.downloadTimeoutMs = options.downloadTimeoutMs ?? 20_000;
   }
 
   private authHeaders(): Record<string, string> {
@@ -170,7 +165,7 @@ export class GowaClient {
       const res = await this.fetchImpl(`${this.baseUrl}/send/message`, {
         method: 'POST',
         headers: this.jsonHeaders(),
-        signal: AbortSignal.timeout(this.sendTimeoutMs),
+        signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
         body: JSON.stringify({
           phone: req.phone,
           message: chunkText,
@@ -201,17 +196,13 @@ export class GowaClient {
     if (req.caption) {
       formData.append('caption', req.caption);
     }
-    const blobPart =
-      typeof req.content === 'string'
-        ? req.content
-        : new Uint8Array(req.content);
-    const blob = new Blob([blobPart], { type: req.mimeType });
+    const blob = new Blob([new Uint8Array(req.content)], { type: req.mimeType });
     formData.append('file', blob, req.filename);
 
     const res = await this.fetchImpl(`${this.baseUrl}/send/file`, {
       method: 'POST',
       headers: this.authHeaders(),
-      signal: AbortSignal.timeout(this.sendTimeoutMs),
+      signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
       body: formData,
     });
 
@@ -237,7 +228,7 @@ export class GowaClient {
     const res = await this.fetchImpl(`${this.baseUrl}/send/image`, {
       method: 'POST',
       headers: this.authHeaders(),
-      signal: AbortSignal.timeout(this.sendTimeoutMs),
+      signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
       body: formData,
     });
 
@@ -264,7 +255,7 @@ export class GowaClient {
       return this.fetchImpl(`${this.baseUrl}/send/audio`, {
         method: 'POST',
         headers: this.authHeaders(),
-        signal: AbortSignal.timeout(this.sendTimeoutMs),
+        signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
         body: formData,
       });
     };
@@ -296,7 +287,7 @@ export class GowaClient {
     const res = await this.fetchImpl(`${this.baseUrl}/user/my/contacts`, {
       method: 'GET',
       headers: this.authHeaders(),
-      signal: AbortSignal.timeout(this.sendTimeoutMs),
+      signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
     });
 
     if (!res.ok) {
@@ -323,7 +314,7 @@ export class GowaClient {
     const res = await this.fetchImpl(`${this.baseUrl}/send/poll`, {
       method: 'POST',
       headers: this.jsonHeaders(),
-      signal: AbortSignal.timeout(this.sendTimeoutMs),
+      signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
       body: JSON.stringify({
         phone: req.phone,
         question: req.question,
@@ -347,7 +338,7 @@ export class GowaClient {
       {
         method: 'GET',
         headers: this.authHeaders(),
-        signal: AbortSignal.timeout(this.sendTimeoutMs),
+        signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
       }
     );
 
@@ -373,7 +364,7 @@ export class GowaClient {
       const res = await this.fetchImpl(`${this.baseUrl}/send/presence`, {
         method: 'POST',
         headers: this.jsonHeaders(),
-        signal: AbortSignal.timeout(this.presenceTimeoutMs),
+        signal: AbortSignal.timeout(PRESENCE_TIMEOUT_MS),
         body: JSON.stringify({ type }),
       });
       if (!res.ok) {
@@ -395,7 +386,7 @@ export class GowaClient {
       const res = await this.fetchImpl(`${this.baseUrl}/send/chat-presence`, {
         method: 'POST',
         headers: this.jsonHeaders(),
-        signal: AbortSignal.timeout(this.presenceTimeoutMs),
+        signal: AbortSignal.timeout(PRESENCE_TIMEOUT_MS),
         body: JSON.stringify({ phone, action }),
       });
       if (!res.ok) {
@@ -428,7 +419,7 @@ export class GowaClient {
         {
           method: 'POST',
           headers: this.jsonHeaders(),
-          signal: AbortSignal.timeout(this.sendTimeoutMs),
+          signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
           body: JSON.stringify({ phone, message }),
         }
       );
@@ -452,7 +443,7 @@ export class GowaClient {
         {
           method: 'POST',
           headers: this.jsonHeaders(),
-          signal: AbortSignal.timeout(this.presenceTimeoutMs),
+          signal: AbortSignal.timeout(PRESENCE_TIMEOUT_MS),
           body: JSON.stringify({ phone }),
         }
       );
@@ -476,7 +467,7 @@ export class GowaClient {
         {
           method: 'POST',
           headers: this.jsonHeaders(),
-          signal: AbortSignal.timeout(this.presenceTimeoutMs),
+          signal: AbortSignal.timeout(PRESENCE_TIMEOUT_MS),
           body: JSON.stringify({ phone }),
         }
       );
@@ -498,7 +489,7 @@ export class GowaClient {
     const res = await this.fetchImpl(url, {
       method: 'GET',
       headers: this.headersForUrl(url),
-      signal: AbortSignal.timeout(this.downloadTimeoutMs),
+      signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS),
     });
 
     if (!res.ok) {
@@ -549,7 +540,7 @@ export class GowaClient {
       const res = await this.fetchImpl(downloadEndpoint, {
         method: 'GET',
         headers: this.authHeaders(),
-        signal: AbortSignal.timeout(this.downloadTimeoutMs),
+        signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS),
       });
 
       if (!res.ok) {

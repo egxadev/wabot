@@ -169,10 +169,10 @@ function extractSupportedMedia(
   };
 }
 
-function previewText(text: string, maxLen = 80): string {
+function previewText(text: string): string {
   const collapsed = text.replace(/\s+/g, ' ').trim();
-  if (collapsed.length <= maxLen) return collapsed;
-  return `${collapsed.slice(0, maxLen)}...`;
+  if (collapsed.length <= 80) return collapsed;
+  return `${collapsed.slice(0, 80)}...`;
 }
 
 function stripBotPrefix(

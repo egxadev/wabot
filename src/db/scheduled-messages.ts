@@ -102,14 +102,9 @@ export function cancelScheduledMessage(
   return result.changes > 0;
 }
 
-export function pruneOldScheduledMessages(
-  db: AppDatabase,
-  options: { maxAgeDays?: number; now?: Date } = {}
-): number {
-  const maxAgeDays = options.maxAgeDays ?? 14;
-  const now = options.now ?? new Date();
+export function pruneOldScheduledMessages(db: AppDatabase): number {
   const cutoffIso = new Date(
-    now.getTime() - maxAgeDays * 24 * 60 * 60 * 1000
+    Date.now() - 14 * 24 * 60 * 60 * 1000
   ).toISOString();
 
   return db

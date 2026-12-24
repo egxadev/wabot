@@ -23,7 +23,6 @@ export interface GowaPollPayload {
   poll_id?: string;
   selected_options?: string[];
   selected_option_hashes?: string[];
-  resolution_status?: string;
 }
 
 export interface GowaMessagePayload {
@@ -73,7 +72,7 @@ export interface SendMessageRequest {
 export interface SendFileRequest {
   phone: string;
   filename: string;
-  content: Buffer | Uint8Array | string;
+  content: Buffer | Uint8Array;
   mimeType: string;
   caption?: string;
 }

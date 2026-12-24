@@ -120,7 +120,8 @@ describe('Fase 3: visual charts & GOWA sendImage', () => {
     ]);
     const fakePng = new Uint8Array([137, 80, 78, 71]);
 
-    const mockFetch = vi.fn(async (input: string | URL | Request) => {
+    const mockFetch = vi.fn(
+      async (input: string | URL | Request, _init?: RequestInit) => {
       const url = String(input);
       if (url.includes('binance.com/api/v3/klines')) {
         return new Response(JSON.stringify(klines), { status: 200 });
@@ -169,7 +170,8 @@ describe('Fase 3: visual charts & GOWA sendImage', () => {
 
   it('renders and sends finance expense chart PNG and skips when no expenses exist', async () => {
     const fakePng = new Uint8Array([137, 80, 78, 71]);
-    const mockFetch = vi.fn(async (input: string | URL | Request) => {
+    const mockFetch = vi.fn(
+      async (input: string | URL | Request, _init?: RequestInit) => {
       const url = String(input);
       if (url.includes('quickchart.io/chart')) {
         return new Response(fakePng, { status: 200 });

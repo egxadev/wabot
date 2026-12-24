@@ -15,8 +15,7 @@ export function formatFinanceReport(
   chatId: string,
   periodLabel: string,
   startDate: string,
-  endDate: string,
-  includeTransactions = true
+  endDate: string
 ): string {
   const summary = getSummaryByDateRange(db, chatId, startDate, endDate);
   const lines: string[] = [
@@ -41,19 +40,17 @@ export function formatFinanceReport(
     }
   }
 
-  if (includeTransactions) {
-    lines.push('', '*Daftar Transaksi*');
-    const shown = summary.transactions.slice(-20);
-    for (const tx of shown) {
-      const sign = tx.type === 'income' ? '+' : '-';
-      const who = tx.sender_name ? ` _(${tx.sender_name})_` : '';
-      lines.push(
-        `#${tx.id} [${tx.occurred_date}] ${sign}${formatIDR(tx.amount)} — ${tx.description} (${tx.category})${who}`
-      );
-    }
-    if (summary.transactions.length > shown.length) {
-      lines.push(`_...dan ${summary.transactions.length - shown.length} transaksi lainnya._`);
-    }
+  lines.push('', '*Daftar Transaksi*');
+  const shown = summary.transactions.slice(-20);
+  for (const tx of shown) {
+    const sign = tx.type === 'income' ? '+' : '-';
+    const who = tx.sender_name ? ` _(${tx.sender_name})_` : '';
+    lines.push(
+      `#${tx.id} [${tx.occurred_date}] ${sign}${formatIDR(tx.amount)} — ${tx.description} (${tx.category})${who}`
+    );
+  }
+  if (summary.transactions.length > shown.length) {
+    lines.push(`_...dan ${summary.transactions.length - shown.length} transaksi lainnya._`);
   }
 
   return lines.join('\n');
@@ -66,7 +63,7 @@ export async function buildDailyReport(
   ai?: GoogleGenAI,
   model?: string
 ): Promise<string> {
-  const report = formatFinanceReport(db, chatId, 'Harian', todayDate, todayDate, true);
+  const report = formatFinanceReport(db, chatId, 'Harian', todayDate, todayDate);
   const summary = getSummaryByDateRange(db, chatId, todayDate, todayDate);
 
   if (!ai || !model || summary.transactionCount === 0) {

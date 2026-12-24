@@ -38,7 +38,7 @@ export function wrapPcm16InWav(
   return Buffer.concat([header, pcmBuffer]);
 }
 
-function cleanTextForSpeech(raw: string, maxChars = 1200): string {
+function cleanTextForSpeech(raw: string): string {
   const cleaned = raw
     .replace(/```[\s\S]*?```/g, ' ')
     .replace(/`([^`]+)`/g, '$1')
@@ -48,8 +48,8 @@ function cleanTextForSpeech(raw: string, maxChars = 1200): string {
     .replace(/\s+/g, ' ')
     .trim();
 
-  if (cleaned.length <= maxChars) return cleaned;
-  return `${cleaned.slice(0, maxChars)}...`;
+  if (cleaned.length <= 1200) return cleaned;
+  return `${cleaned.slice(0, 1200)}...`;
 }
 
 function parseSampleRateFromMime(mimeType: string | undefined): number {
