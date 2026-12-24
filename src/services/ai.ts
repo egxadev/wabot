@@ -24,7 +24,7 @@ export interface AssistantContext {
   quotedBody?: string;
   media?: AssistantMedia;
   onEntityCreated?: (entity: CreatedEntity) => void;
-  onToolStart?: (toolName: string) => Promise<void> | void;
+  onTypingRefresh?: () => Promise<void> | void;
 }
 
 export class AssistantService {
@@ -173,6 +173,9 @@ export class AssistantService {
     };
 
     for (let i = 0; i < maxIterations; i++) {
+      if (i > 0 && ctx.onTypingRefresh) {
+        await ctx.onTypingRefresh();
+      }
       const response = await this.ai.models.generateContent({
         model: this.model,
         contents,
@@ -201,8 +204,8 @@ export class AssistantService {
         const args = (call.args ?? {}) as Record<string, unknown>;
         let result: Record<string, unknown>;
         try {
-          if (ctx.onToolStart) {
-            await ctx.onToolStart(name);
+          if (ctx.onTypingRefresh) {
+            await ctx.onTypingRefresh();
           }
           result = await executeAssistantTool(toolDeps, ctx, name, args);
         } catch (err) {

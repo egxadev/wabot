@@ -30,6 +30,7 @@ export interface GowaPollPayload {
 export interface GowaMessagePayload {
   id: string;
   chat_id: string;
+  chat_lid?: string;
   from: string;
   from_lid?: string;
   from_name?: string;

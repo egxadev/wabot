@@ -18,17 +18,14 @@ import {
 } from '../db/polls.js';
 import { deleteTransactionsByRange } from '../db/transactions.js';
 import { formatUtcIsoToLocal, getTodayDate } from '../utils/date.js';
-import {
-  MAX_WHATSAPP_TEXT_LENGTH,
-  type GowaClient,
-} from '../whatsapp/client.js';
+import type { GowaClient } from '../whatsapp/client.js';
 import {
   extractPhoneFromJid,
+  resolveChatPresenceTargets,
   resolveSenderName,
 } from '../whatsapp/signature.js';
 import type { GowaMessagePayload } from '../whatsapp/types.js';
 import { handleCommand } from './commands.js';
-import { getInitialProgressLabel } from './interactive.js';
 
 const QUICK_MENU_ACTIONS: Record<string, string> = {
   '📊 Analisa Market BTC': '/btc',
@@ -443,17 +440,33 @@ export async function handlePollVoteEvent(
     if (!cmdText) return;
 
     const isGroup = chatId.endsWith('@g.us');
-    const progressLabel = getInitialProgressLabel(cmdText);
-    let progressId: string | undefined;
+    const presenceTargets = resolveChatPresenceTargets(payload);
+    await gowa.sendPresence('available');
+    await gowa.sendChatPresence(
+      presenceTargets.primary,
+      'start',
+      presenceTargets.fallback
+    );
+    const typingTimer = setInterval(() => {
+      void gowa.sendChatPresence(
+        presenceTargets.primary,
+        'start',
+        presenceTargets.fallback
+      );
+    }, 5000);
+    typingTimer.unref?.();
 
-    if (progressLabel) {
-      const sentProgress = await gowa.sendMessage({
-        phone: chatId,
-        message: progressLabel,
-        reply_message_id: isGroup ? pollWaId : undefined,
-      });
-      progressId = sentProgress.messageId;
-    }
+    let typingStopped = false;
+    const stopTypingOnce = async () => {
+      if (typingStopped) return;
+      typingStopped = true;
+      clearInterval(typingTimer);
+      await gowa.sendChatPresence(
+        presenceTargets.primary,
+        'stop',
+        presenceTargets.fallback
+      );
+    };
 
     try {
       const replyText = await handleCommand({
@@ -472,26 +485,18 @@ export async function handlePollVoteEvent(
         text: cmdText,
       });
 
+      await stopTypingOnce();
       if (!replyText) return;
 
-      let finalId: string | undefined;
-      if (progressId && replyText.length <= MAX_WHATSAPP_TEXT_LENGTH) {
-        const ok = await gowa.updateMessage(chatId, progressId, replyText);
-        if (ok) finalId = progressId;
-      }
-      if (!finalId) {
-        if (progressId) await gowa.revokeMessage(chatId, progressId);
-        const sent = await gowa.sendMessage({
-          phone: chatId,
-          message: replyText,
-          reply_message_id: isGroup ? pollWaId : undefined,
-        });
-        finalId = sent.messageId;
-      }
+      const sent = await gowa.sendMessage({
+        phone: chatId,
+        message: replyText,
+        reply_message_id: isGroup ? pollWaId : undefined,
+      });
 
       saveMessage(db, {
         chat_id: chatId,
-        wa_message_id: finalId ?? null,
+        wa_message_id: sent.messageId ?? null,
         role: 'assistant',
         sender_name: 'Assistant',
         content: replyText,
@@ -499,19 +504,16 @@ export async function handlePollVoteEvent(
       });
       console.log(`[poll] Executed menu action "${cmdText}" for chat=${chatId}`);
     } catch (err) {
+      await stopTypingOnce();
       console.error(`[poll] Failed menu action "${cmdText}" for chat=${chatId}:`, err);
-      const errMsg =
-        'Maaf, terjadi kendala saat menjalankan aksi menu tersebut. Silakan coba lagi sebentar lagi.';
-      const updated = progressId
-        ? await gowa.updateMessage(chatId, progressId, errMsg)
-        : false;
-      if (!updated) {
-        await gowa.sendMessage({
-          phone: chatId,
-          message: errMsg,
-          reply_message_id: isGroup ? pollWaId : undefined,
-        });
-      }
+      await gowa.sendMessage({
+        phone: chatId,
+        message:
+          'Maaf, terjadi kendala saat menjalankan aksi menu tersebut. Silakan coba lagi sebentar lagi.',
+        reply_message_id: isGroup ? pollWaId : undefined,
+      });
+    } finally {
+      await stopTypingOnce();
     }
   }
 }

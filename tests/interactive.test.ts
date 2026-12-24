@@ -104,7 +104,7 @@ describe('Paket Interaktif Inti: live progress, read receipt, reactions, edit, r
     return { app, calls, postWebhook };
   }
 
-  it('sends read receipt and uses GOWA typing presence without placeholder bubble for normal chat', async () => {
+  it('sends read receipt, sets online presence, and routes typing presence to @lid for 1:1 and @g.us for group', async () => {
     const { calls, postWebhook } = setupTestApp('Halo Ega, siap membantu!');
 
     const res = await postWebhook({
@@ -113,6 +113,7 @@ describe('Paket Interaktif Inti: live progress, read receipt, reactions, edit, r
         id: 'U-PROGRESS-1',
         chat_id: chatId,
         from: chatId,
+        from_lid: '251556368777322:14@lid',
         is_from_me: false,
         body: 'halo asisten',
       },
@@ -127,33 +128,64 @@ describe('Paket Interaktif Inti: live progress, read receipt, reactions, edit, r
       ).toBe(true);
     });
 
-    // Read receipt called
+    // Read receipt & online presence called BEFORE chat-presence start
+    const presenceIdx = calls.findIndex(
+      (c) => c.url.endsWith('/send/presence') && c.body.type === 'available'
+    );
+    const startIdx = calls.findIndex(
+      (c) =>
+        c.url.endsWith('/send/chat-presence') &&
+        c.body.phone === '251556368777322@lid' &&
+        c.body.action === 'start'
+    );
+    const sendIdx = calls.findIndex((c) => c.url.endsWith('/send/message'));
+    const stopIdx = calls.findIndex(
+      (c) =>
+        c.url.endsWith('/send/chat-presence') &&
+        c.body.phone === '251556368777322@lid' &&
+        c.body.action === 'stop'
+    );
+
     expect(
       calls.some((c) => c.url.endsWith('/message/U-PROGRESS-1/read') && c.body.phone === chatId)
     ).toBe(true);
-    // Native typing presence start & stop sent via GOWA
+    expect(presenceIdx).toBeGreaterThanOrEqual(0);
+    expect(startIdx).toBeGreaterThan(presenceIdx);
+    expect(stopIdx).toBeGreaterThan(startIdx);
+    expect(sendIdx).toBeGreaterThan(startIdx);
+    // No ⏳ reaction sent that would cancel WhatsApp typing indicator
+    expect(
+      calls.some((c) => c.url.includes('/reaction') && c.body.emoji === '⏳')
+    ).toBe(false);
+
+    // Group chat must keep group JID (@g.us) even when sender has from_lid
+    const groupJid = '120363432881947711@g.us';
+    await postWebhook({
+      event: 'message',
+      payload: {
+        id: 'G-TYPING-1',
+        chat_id: groupJid,
+        from: chatId,
+        from_lid: '251556368777322@lid',
+        is_from_me: false,
+        body: '!ai halo grup',
+      },
+    });
+    await vi.waitFor(() => {
+      expect(
+        calls.some(
+          (c) => c.url.endsWith('/message/G-TYPING-1/reaction') && c.body.emoji === '✅'
+        )
+      ).toBe(true);
+    });
     expect(
       calls.some(
         (c) =>
           c.url.endsWith('/send/chat-presence') &&
-          c.body.phone === chatId &&
+          c.body.phone === groupJid &&
           c.body.action === 'start'
       )
     ).toBe(true);
-    expect(
-      calls.some(
-        (c) =>
-          c.url.endsWith('/send/chat-presence') &&
-          c.body.phone === chatId &&
-          c.body.action === 'stop'
-      )
-    ).toBe(true);
-    // Final answer sent directly without "Sedang memproses..." placeholder edit
-    const sends = calls.filter((c) => c.url.endsWith('/send/message'));
-    expect(sends).toHaveLength(1);
-    expect(sends[0].body.message).toBe('Halo Ega, siap membantu!');
-    const updates = calls.filter((c) => c.url.endsWith('/message/BOT-MSG-1/update'));
-    expect(updates).toHaveLength(0);
   });
 
   it('undoes created transaction when user reacts with 🗑️', async () => {

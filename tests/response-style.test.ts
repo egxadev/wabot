@@ -49,13 +49,13 @@ describe('response style per chat', () => {
   it('switches style via /gaya command, /gaya Poll vote, and shows it in /status', async () => {
     const sendPoll = vi.fn().mockResolvedValue({ messageId: 'POLL-STYLE-1' });
     const sendMessage = vi.fn().mockResolvedValue({ messageId: 'MSG-1' });
-    const updateMessage = vi.fn().mockResolvedValue(true);
-    const revokeMessage = vi.fn().mockResolvedValue(true);
+    const sendPresence = vi.fn().mockResolvedValue(undefined);
+    const sendChatPresence = vi.fn().mockResolvedValue(undefined);
     const gowa = {
       sendPoll,
       sendMessage,
-      updateMessage,
-      revokeMessage,
+      sendPresence,
+      sendChatPresence,
     } as unknown as GowaClient;
     const ai = {} as unknown as GoogleGenAI;
     const config: AppConfig = {

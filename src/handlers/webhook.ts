@@ -34,21 +34,20 @@ import type {
 import {
   extractPhoneFromJid,
   normalizeJid,
+  resolveChatPresenceTargets,
   resolveSenderName,
   verifyWebhookSignature,
 } from '../whatsapp/signature.js';
 import type { AssistantMedia, AssistantService } from '../services/ai.js';
 import { handleCommand } from './commands.js';
 import {
-  getInitialProgressLabel,
-  getToolProgressLabel,
   handleReactionEvent,
   handleRevokedEvent,
   rollbackEntities,
 } from './interactive.js';
 import { handlePollVoteEvent } from './polls.js';
 
-export type SupportedMediaKind = 'image' | 'audio' | 'document';
+type SupportedMediaKind = 'image' | 'audio' | 'document';
 
 interface MediaDescriptor {
   kind: SupportedMediaKind;
@@ -349,47 +348,29 @@ async function processIncomingMessage(
   const senderName = resolveSenderName(payload);
 
   const startedAt = Date.now();
+  const presenceTargets = resolveChatPresenceTargets(payload);
+
+  // Mark incoming message read & set device online BEFORE starting typing indicator
+  // (sending any message/reaction stanza after chat-presence start clears WhatsApp typing UI)
   await Promise.all([
     gowa.markMessageAsRead(chatId, targetUserWaId),
-    gowa.sendChatPresence(chatId, 'start'),
-    gowa.sendReaction(chatId, targetUserWaId, '⏳'),
+    gowa.sendPresence('available'),
   ]);
 
+  const sendTyping = (action: 'start' | 'stop') =>
+    gowa.sendChatPresence(
+      presenceTargets.primary,
+      action,
+      presenceTargets.fallback
+    );
+
+  await sendTyping('start');
   const typingTimer = setInterval(() => {
-    void gowa.sendChatPresence(chatId, 'start');
-  }, 8000);
+    void sendTyping('start');
+  }, 5000);
   typingTimer.unref?.();
 
-  let progressMessageId: string | undefined = options.existingBotWaId;
-  const initialProgress = getInitialProgressLabel(cleanedText, media?.kind);
-  if (initialProgress) {
-    if (progressMessageId) {
-      const updated = await gowa.updateMessage(chatId, progressMessageId, initialProgress);
-      if (!updated) {
-        progressMessageId = undefined;
-      }
-    } else {
-      try {
-        const placeholder = await gowa.sendMessage({
-          phone: chatId,
-          message: initialProgress,
-          reply_message_id: isGroup ? targetUserWaId : undefined,
-        });
-        progressMessageId = placeholder.messageId;
-      } catch (err) {
-        console.warn('[webhook] Failed sending initial progress bubble:', err);
-      }
-    }
-  }
-
-  let lastProgressEditAt = Date.now();
-  const updateProgress = async (statusText: string | null) => {
-    if (!statusText || !progressMessageId) return;
-    const now = Date.now();
-    if (now - lastProgressEditAt < 1200) return;
-    lastProgressEditAt = now;
-    await gowa.updateMessage(chatId, progressMessageId, statusText);
-  };
+  const existingBotMessageId = options.existingBotWaId;
 
   const createdEntities: CreatedEntity[] = [];
   const onEntityCreated = (entity: CreatedEntity) => {
@@ -397,6 +378,13 @@ async function processIncomingMessage(
   };
 
   let succeeded = false;
+  let typingStopped = false;
+  const stopTypingOnce = async () => {
+    if (typingStopped) return;
+    typingStopped = true;
+    clearInterval(typingTimer);
+    await sendTyping('stop');
+  };
   try {
     let via: 'command' | 'gemini' | 'gemini+media' = 'command';
     let replyText: string | null = null;
@@ -461,8 +449,8 @@ async function processIncomingMessage(
         quotedBody: payload.quoted_body,
         media: assistantMedia,
         onEntityCreated,
-        onToolStart: async (toolName) => {
-          await updateProgress(getToolProgressLabel(toolName));
+        onTypingRefresh: async () => {
+          await sendTyping('start');
         },
       });
     } else {
@@ -488,9 +476,7 @@ async function processIncomingMessage(
 
     // Commands like /menu, /poll, /reset already dispatched a native Poll directly and returned ''
     if (replyText === '') {
-      if (progressMessageId) {
-        await gowa.revokeMessage(chatId, progressMessageId);
-      }
+      await stopTypingOnce();
       succeeded = true;
       console.log(
         `[webhook] Handled native poll command id=${targetUserWaId} chat=${chatId} durationMs=${Date.now() - startedAt}`
@@ -498,17 +484,19 @@ async function processIncomingMessage(
       return;
     }
 
+    await stopTypingOnce();
+
     let finalBotMessageId: string | undefined;
-    if (progressMessageId && replyText.length <= MAX_WHATSAPP_TEXT_LENGTH) {
-      const updated = await gowa.updateMessage(chatId, progressMessageId, replyText);
+    if (existingBotMessageId && replyText.length <= MAX_WHATSAPP_TEXT_LENGTH) {
+      const updated = await gowa.updateMessage(chatId, existingBotMessageId, replyText);
       if (updated) {
-        finalBotMessageId = progressMessageId;
+        finalBotMessageId = existingBotMessageId;
       }
     }
 
     if (!finalBotMessageId) {
-      if (progressMessageId) {
-        await gowa.revokeMessage(chatId, progressMessageId);
+      if (existingBotMessageId) {
+        await gowa.revokeMessage(chatId, existingBotMessageId);
       }
       const sent = await gowa.sendMessage({
         phone: chatId,
@@ -552,11 +540,12 @@ async function processIncomingMessage(
         ? `Maaf, ${err.message}`
         : 'Maaf, terjadi kendala saat memproses pesanmu. Silakan coba lagi sebentar lagi.';
     try {
+      await stopTypingOnce();
       let errSentId: string | undefined;
-      if (progressMessageId) {
-        const updated = await gowa.updateMessage(chatId, progressMessageId, errMsg);
+      if (existingBotMessageId) {
+        const updated = await gowa.updateMessage(chatId, existingBotMessageId, errMsg);
         if (updated) {
-          errSentId = progressMessageId;
+          errSentId = existingBotMessageId;
         }
       }
       if (!errSentId) {
@@ -581,11 +570,8 @@ async function processIncomingMessage(
       console.error('[webhook] Failed sending error message:', sendErr);
     }
   } finally {
-    clearInterval(typingTimer);
-    await Promise.all([
-      gowa.sendChatPresence(chatId, 'stop'),
-      gowa.sendReaction(chatId, targetUserWaId, succeeded ? '✅' : '❌'),
-    ]);
+    await stopTypingOnce();
+    await gowa.sendReaction(chatId, targetUserWaId, succeeded ? '✅' : '❌');
   }
 }
 
@@ -820,7 +806,7 @@ export function registerWebhookRoutes(
     });
 
     console.log(
-      `[webhook] Incoming id=${payload.id ?? '-'} chat=${payload.chat_id ?? '-'} from=${payload.from ?? '-'} isFromMe=${Boolean(payload.is_from_me)} isGroup=${decision.isGroup} media=${decision.media?.kind ?? 'none'} process=${decision.shouldProcess} reason=${decision.reason} body="${previewText(payload.body ?? '')}"`
+      `[webhook] Incoming id=${payload.id ?? '-'} chat=${payload.chat_id ?? '-'} from=${payload.from ?? '-'} fromLid=${payload.from_lid ?? '-'} isFromMe=${Boolean(payload.is_from_me)} isGroup=${decision.isGroup} media=${decision.media?.kind ?? 'none'} process=${decision.shouldProcess} reason=${decision.reason} body="${previewText(payload.body ?? '')}"`
     );
 
     if (payload.id) {

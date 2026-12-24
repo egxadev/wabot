@@ -26,7 +26,6 @@ import {
 import type { GowaClient } from '../whatsapp/client.js';
 import { resolveSenderName } from '../whatsapp/signature.js';
 import type { GowaMessagePayload } from '../whatsapp/types.js';
-import type { SupportedMediaKind } from './webhook.js';
 
 interface InteractiveDeps {
   db: AppDatabase;
@@ -37,58 +36,6 @@ interface InteractiveDeps {
 const UNDO_EMOJIS = new Set(['🗑️', '🗑', '❌', '✖️', '✖']);
 const PAY_BILL_EMOJIS = new Set(['✅', '☑️', '✔️', '👍']);
 const SNOOZE_EMOJIS = new Set(['⏰', '⏳', '💤', '🔁']);
-
-const TOOL_PROGRESS_LABELS: Record<string, string> = {
-  get_btc_analysis: '📊 _Mengambil data market & indikator BTC..._',
-  web_search: '🔍 _Mencari informasi terbaru di Google..._',
-  summarize_group_chat: '📝 _Merangkum percakapan grup..._',
-  send_btc_chart: '📈 _Merender grafik BTC/USDT..._',
-  send_finance_chart: '📊 _Merender grafik pengeluaran..._',
-  export_transactions_csv: '📄 _Menyiapkan file CSV laporan keuangan..._',
-  record_transaction: '💰 _Mencatat transaksi keuangan..._',
-  add_bill: '🧾 _Menyimpan pengingat tagihan..._',
-  create_reminder: '⏰ _Menjadwalkan pengingat..._',
-  create_price_alert: '🔔 _Mengaktifkan price alert crypto..._',
-  create_poll: '📊 _Membuat poll interaktif..._',
-  get_group_members: '👥 _Mengambil daftar anggota grup..._',
-  send_voice_note: '🎙️ _Menyiapkan balasan Voice Note..._',
-  search_contacts: '📇 _Mencari kontak WhatsApp..._',
-  request_outbound_message_poll: '📨 _Menyiapkan konfirmasi pengiriman pesan..._',
-};
-
-export function getToolProgressLabel(toolName: string): string | null {
-  return TOOL_PROGRESS_LABELS[toolName] ?? null;
-}
-
-export function getInitialProgressLabel(
-  cleanedText: string,
-  mediaKind?: SupportedMediaKind
-): string | null {
-  if (mediaKind === 'image') return '⏳ _Sedang membaca gambar..._';
-  if (mediaKind === 'audio') return '⏳ _Sedang mendengarkan voice note..._';
-  if (mediaKind === 'document') return '⏳ _Sedang membaca dokumen PDF..._';
-
-  const trimmed = cleanedText.trim();
-  if (trimmed.startsWith('/')) {
-    const cmd = trimmed.split(/\s+/)[0].toLowerCase();
-    if (cmd === '/btc') return '⏳ _Sedang menganalisa market BTC..._';
-    if (cmd === '/cari' || cmd === '/search') {
-      return '⏳ _Sedang mencari informasi terbaru..._';
-    }
-    if (cmd === '/rangkum' || cmd === '/summary') {
-      return '⏳ _Sedang merangkum obrolan grup..._';
-    }
-    if (cmd === '/chart' || cmd === '/grafik') {
-      return '⏳ _Sedang menyiapkan grafik..._';
-    }
-    if (cmd === '/suara' || cmd === '/vn') {
-      return '🎙️ _Sedang menyiapkan Voice Note..._';
-    }
-    return null;
-  }
-
-  return null;
-}
 
 export function rollbackEntities(
   db: AppDatabase,

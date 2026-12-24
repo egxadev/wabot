@@ -368,7 +368,29 @@ export class GowaClient {
     return [];
   }
 
-  async sendChatPresence(phone: string, action: 'start' | 'stop'): Promise<void> {
+  async sendPresence(type: 'available' | 'unavailable'): Promise<void> {
+    try {
+      const res = await this.fetchImpl(`${this.baseUrl}/send/presence`, {
+        method: 'POST',
+        headers: this.jsonHeaders(),
+        signal: AbortSignal.timeout(this.presenceTimeoutMs),
+        body: JSON.stringify({ type }),
+      });
+      if (!res.ok) {
+        const text = await res.text().catch(() => '');
+        console.warn(`[gowa] presence (${type}) failed (${res.status}): ${text}`);
+      }
+    } catch (err) {
+      console.warn(`[gowa] presence (${type}) error:`, err);
+    }
+  }
+
+  async sendChatPresence(
+    phone: string,
+    action: 'start' | 'stop',
+    fallbackPhone?: string
+  ): Promise<void> {
+    if (!phone) return;
     try {
       const res = await this.fetchImpl(`${this.baseUrl}/send/chat-presence`, {
         method: 'POST',
@@ -378,10 +400,19 @@ export class GowaClient {
       });
       if (!res.ok) {
         const text = await res.text().catch(() => '');
-        console.warn(`[gowa] chat-presence (${action}) failed (${res.status}): ${text}`);
+        if (fallbackPhone && fallbackPhone !== phone) {
+          console.warn(
+            `[gowa] chat-presence (${action}) to ${phone} failed (${res.status}), retrying ${fallbackPhone}`
+          );
+          await this.sendChatPresence(fallbackPhone, action);
+          return;
+        }
+        console.warn(
+          `[gowa] chat-presence (${action}) to ${phone} failed (${res.status}): ${text}`
+        );
       }
     } catch (err) {
-      console.warn(`[gowa] chat-presence (${action}) error:`, err);
+      console.warn(`[gowa] chat-presence (${action}) to ${phone} error:`, err);
     }
   }
 
