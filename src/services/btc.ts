@@ -2,7 +2,6 @@ import type { GoogleGenAI } from '@google/genai';
 import { formatIDR, formatUSD, getCurrentDateTimeString } from '../utils/date.js';
 
 interface OhlcCandle {
-  open: number;
   high: number;
   low: number;
   close: number;
@@ -101,7 +100,6 @@ function parseBinanceKlines(raw: unknown): OhlcCandle[] {
   return raw
     .filter((k): k is Array<string | number> => Array.isArray(k) && k.length >= 5)
     .map((k) => ({
-      open: Number(k[1]),
       high: Number(k[2]),
       low: Number(k[3]),
       close: Number(k[4]),
@@ -228,7 +226,7 @@ export async function fetchBtcMarketSnapshot(
     if (Array.isArray(ohlcRaw)) {
       const candles = ohlcRaw
         .filter((k): k is number[] => Array.isArray(k) && k.length >= 5)
-        .map((k) => ({ open: k[1], high: k[2], low: k[3], close: k[4] }));
+        .map((k) => ({ high: k[2], low: k[3], close: k[4] }));
       if (candles.length > 0) {
         tf4h = computeSignals(candles);
       }

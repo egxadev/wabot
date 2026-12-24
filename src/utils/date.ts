@@ -181,7 +181,6 @@ export function getMonthStart(dateStr: string): string {
 type PeriodPreset = 'today' | 'week' | 'month' | 'all';
 
 interface ResolvedPeriodRange {
-  preset: PeriodPreset;
   startDate?: string;
   endDate?: string;
   label: string;
@@ -209,7 +208,6 @@ export function resolvePeriodRange(
   switch (preset) {
     case 'today':
       return {
-        preset: 'today',
         startDate: today,
         endDate: today,
         label: 'Hari Ini',
@@ -217,7 +215,6 @@ export function resolvePeriodRange(
       };
     case 'week':
       return {
-        preset: 'week',
         startDate: addDays(today, -6),
         endDate: today,
         label: '7 Hari Terakhir',
@@ -225,7 +222,6 @@ export function resolvePeriodRange(
       };
     case 'month':
       return {
-        preset: 'month',
         startDate: getMonthStart(today),
         endDate: today,
         label: 'Bulan Ini',
@@ -233,7 +229,6 @@ export function resolvePeriodRange(
       };
     case 'all':
       return {
-        preset: 'all',
         startDate: undefined,
         endDate: undefined,
         label: 'Semua Periode',

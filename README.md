@@ -33,8 +33,7 @@ Dirancang ringan untuk berjalan stabil 24/7 di VPS maupun mini-server seperti **
 - **Isolasi Per Chat:** Seluruh catatan keuangan, tagihan, memori, pengingat, poll, dan langganan jadwal terpisah secara ketat berdasarkan `chat_id`.
 
 ### 2. Pengalaman Interaktif Native WhatsApp (GOWA v10)
-- **Read Receipt & Status Reaction:** Otomatis menandai pesan terbaca (`✓✓`), menampilkan indikator *typing*, serta memberi reaksi `⏳` saat memproses dan `✅` / `❌` saat selesai.
-- **Live Progress Bubble Edit:** Mengirim satu bubble progres (mis. `⏳ _Sedang menganalisa market BTC..._` atau `📊 _Merender grafik..._`) lalu mengedit bubble tersebut secara *in-place* menjadi jawaban akhir tanpa membanjiri chat.
+- **Read Receipt, Native Typing Indicator & Status Reaction:** Otomatis menandai pesan terbaca (`✓✓`), mengaktifkan indikator *sedang mengetik...* native WhatsApp (`POST /send/presence` + `POST /send/chat-presence` dengan routing otomatis ke `@lid` untuk personal & `@g.us` untuk grup), serta memberi reaksi `✅` / `❌` saat selesai.
 - **1-Tap Reaction Shortcuts (`message.reaction`):**
   - React `✅` (atau `👍`, `☑️`, `✔️`) pada pengingat/daftar tagihan → tandai tagihan **lunas**, majukan tanggal jatuh tempo berikutnya (bila berulang), dan otomatis catat sebagai pengeluaran.
   - React `🗑️` (atau `❌`, `✖️`) pada balasan transaksi, tagihan, pengingat, atau pesan terjadwal → langsung **undo / batalkan** data tersebut.

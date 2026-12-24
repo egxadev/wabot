@@ -1,6 +1,5 @@
 export interface GowaWebhookEvent {
   event: string;
-  device_id?: string;
   device_jid?: string;
   timestamp?: string | number;
   payload?: GowaMessagePayload;
@@ -45,15 +44,12 @@ export interface GowaMessagePayload {
   url?: string;
   filename?: string;
   mentions?: string[];
-  mentions_lid?: string[];
-  mentions_everyone?: boolean;
   replied_to_id?: string;
   replied_to_sender?: string;
   quoted_body?: string;
   // Reaction event fields (event = "message.reaction")
   reaction?: string;
   reacted_message_id?: string;
-  removed_reaction?: string;
   // Edited event fields (event = "message.edited")
   original_message_id?: string;
   edited_message_id?: string;
@@ -118,7 +114,6 @@ export interface GowaContact {
 export interface GowaGroupParticipant {
   jid: string;
   phone_number?: string;
-  lid?: string;
   display_name?: string;
   push_name?: string;
   is_admin?: boolean;
@@ -127,26 +122,21 @@ export interface GowaGroupParticipant {
 
 export interface SendMessageResponse {
   code?: string | number;
-  message?: string;
   results?: {
     message_id?: string;
-    status?: string;
   };
 }
 
 export interface DownloadMediaResponse {
   code?: string | number;
-  message?: string;
   results?: {
     file_path?: string;
     file_url?: string;
     file_size?: number;
-    media_type?: string;
   };
 }
 
 export interface DownloadedMedia {
   buffer: Buffer;
   mimeType: string;
-  fileName?: string;
 }

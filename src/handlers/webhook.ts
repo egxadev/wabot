@@ -429,8 +429,6 @@ async function processIncomingMessage(
         assistantMedia = {
           dataBase64: downloaded.buffer.toString('base64'),
           mimeType: downloaded.mimeType,
-          kind: media.kind,
-          fileName: downloaded.fileName,
         };
         via = 'gemini+media';
       } else {

@@ -551,7 +551,6 @@ export class GowaClient {
     return {
       buffer: Buffer.from(arrayBuf),
       mimeType: resolvedMime,
-      fileName,
     };
   }
 
@@ -593,7 +592,6 @@ export class GowaClient {
         return {
           buffer: Buffer.from(arrayBuf),
           mimeType: resolvedMime,
-          fileName: params.fileName,
         };
       }
 

@@ -139,7 +139,7 @@ export async function answerWithVoiceNote(
     replyMessageId?: string;
     styleInstruction?: string;
   }
-): Promise<{ transcript: string; messageId?: string; pttUsed: boolean }> {
+): Promise<void> {
   const textResp = await ai.models.generateContent({
     model: params.textModel,
     contents: [
@@ -153,17 +153,11 @@ export async function answerWithVoiceNote(
   const transcript =
     textResp.text?.trim() || 'Maaf, saya belum bisa menyiapkan jawaban suara saat ini.';
 
-  const sent = await sendVoiceNoteReply(ai, gowa, {
+  await sendVoiceNoteReply(ai, gowa, {
     chatId: params.chatId,
     spokenText: transcript,
     ttsModel: params.ttsModel,
     voiceName: params.voiceName,
     replyMessageId: params.replyMessageId,
   });
-
-  return {
-    transcript,
-    messageId: sent.messageId,
-    pttUsed: sent.pttUsed,
-  };
 }

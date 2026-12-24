@@ -11,8 +11,6 @@ import { executeAssistantTool, TOOL_DECLARATIONS } from './ai-tools.js';
 export interface AssistantMedia {
   dataBase64: string;
   mimeType: string;
-  kind: 'image' | 'audio' | 'document';
-  fileName?: string;
 }
 
 export interface AssistantContext {
