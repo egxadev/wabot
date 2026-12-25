@@ -213,33 +213,5 @@ export function initDatabase(dbPath: string): AppDatabase {
     db.exec(`ALTER TABLE messages ADD COLUMN is_broadcast INTEGER NOT NULL DEFAULT 0`);
   }
 
-  // Idempotent migration if message_actions was created before 'scheduled_message' entity_type existed
-  const maSchema = db
-    .prepare(
-      `SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'message_actions'`
-    )
-    .get() as { sql?: string } | undefined;
-  if (maSchema?.sql && !maSchema.sql.includes('scheduled_message')) {
-    db.exec(`
-      ALTER TABLE message_actions RENAME TO message_actions_old;
-      CREATE TABLE message_actions (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        chat_id TEXT NOT NULL,
-        user_wa_id TEXT,
-        bot_wa_id TEXT,
-        entity_type TEXT NOT NULL CHECK(entity_type IN ('transaction', 'bill', 'reminder', 'bill_reminder', 'fired_reminder', 'scheduled_message')),
-        entity_id INTEGER NOT NULL,
-        meta TEXT,
-        created_at TEXT NOT NULL
-      );
-      INSERT INTO message_actions SELECT * FROM message_actions_old;
-      DROP TABLE message_actions_old;
-      CREATE INDEX IF NOT EXISTS idx_message_actions_bot_wa
-        ON message_actions (chat_id, bot_wa_id);
-      CREATE INDEX IF NOT EXISTS idx_message_actions_user_wa
-        ON message_actions (chat_id, user_wa_id);
-    `);
-  }
-
   return db;
 }

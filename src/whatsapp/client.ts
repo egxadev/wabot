@@ -99,6 +99,31 @@ export function extractMentionJidsFromText(text: string): string[] {
   return Array.from(seen);
 }
 
+export async function startTypingSession(
+  gowa: Pick<GowaClient, 'sendPresence' | 'sendChatPresence'>,
+  targetJid: string
+): Promise<{ refresh: () => Promise<void>; stop: () => Promise<void> }> {
+  await gowa.sendPresence('available');
+  await gowa.sendChatPresence(targetJid, 'start');
+  const timer = setInterval(() => {
+    void gowa.sendChatPresence(targetJid, 'start');
+  }, 5000);
+  timer.unref?.();
+
+  let stopped = false;
+  return {
+    refresh: async () => {
+      if (!stopped) await gowa.sendChatPresence(targetJid, 'start');
+    },
+    stop: async () => {
+      if (stopped) return;
+      stopped = true;
+      clearInterval(timer);
+      await gowa.sendChatPresence(targetJid, 'stop');
+    },
+  };
+}
+
 export class GowaClient {
   private readonly baseUrl: string;
   private readonly baseOrigin: string;
@@ -296,18 +321,9 @@ export class GowaClient {
     }
 
     const json = (await res.json().catch(() => ({}))) as {
-      results?: GowaContact[] | { data?: GowaContact[]; contacts?: GowaContact[] };
+      results?: { data?: GowaContact[] };
     };
-    if (Array.isArray(json.results)) {
-      return json.results;
-    }
-    if (json.results && Array.isArray(json.results.data)) {
-      return json.results.data;
-    }
-    if (json.results && Array.isArray(json.results.contacts)) {
-      return json.results.contacts;
-    }
-    return [];
+    return Array.isArray(json.results?.data) ? json.results.data : [];
   }
 
   async sendPoll(req: SendPollRequest): Promise<{ messageId?: string }> {
@@ -347,16 +363,10 @@ export class GowaClient {
       throw new Error(`GOWA getGroupParticipants failed (${res.status}): ${errorText}`);
     }
 
-    const data = (await res.json().catch(() => ({}))) as {
-      results?: GowaGroupParticipant[] | { participants?: GowaGroupParticipant[] };
+    const json = (await res.json().catch(() => ({}))) as {
+      results?: { data?: GowaGroupParticipant[] };
     };
-    if (Array.isArray(data.results)) {
-      return data.results;
-    }
-    if (data.results && Array.isArray(data.results.participants)) {
-      return data.results.participants;
-    }
-    return [];
+    return Array.isArray(json.results?.data) ? json.results.data : [];
   }
 
   async sendPresence(type: 'available' | 'unavailable'): Promise<void> {
@@ -376,11 +386,7 @@ export class GowaClient {
     }
   }
 
-  async sendChatPresence(
-    phone: string,
-    action: 'start' | 'stop',
-    fallbackPhone?: string
-  ): Promise<void> {
+  async sendChatPresence(phone: string, action: 'start' | 'stop'): Promise<void> {
     if (!phone) return;
     try {
       const res = await this.fetchImpl(`${this.baseUrl}/send/chat-presence`, {
@@ -391,13 +397,6 @@ export class GowaClient {
       });
       if (!res.ok) {
         const text = await res.text().catch(() => '');
-        if (fallbackPhone && fallbackPhone !== phone) {
-          console.warn(
-            `[gowa] chat-presence (${action}) to ${phone} failed (${res.status}), retrying ${fallbackPhone}`
-          );
-          await this.sendChatPresence(fallbackPhone, action);
-          return;
-        }
         console.warn(
           `[gowa] chat-presence (${action}) to ${phone} failed (${res.status}): ${text}`
         );

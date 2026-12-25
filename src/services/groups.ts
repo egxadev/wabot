@@ -71,7 +71,6 @@ export async function fetchGroupRoster(
 
     const resolvedName =
       p.display_name?.trim() ||
-      p.push_name?.trim() ||
       (phone ? localNames.get(phone) : undefined) ||
       (phone ? `+${phone}` : normJid);
 

@@ -24,6 +24,7 @@ import {
   inferMimeTypeFromPath,
   MAX_WHATSAPP_TEXT_LENGTH,
   normalizeMimeType,
+  startTypingSession,
   type GowaClient,
 } from '../whatsapp/client.js';
 import type {
@@ -34,7 +35,7 @@ import type {
 import {
   extractPhoneFromJid,
   normalizeJid,
-  resolveChatPresenceTargets,
+  resolveChatPresenceTarget,
   resolveSenderName,
   verifyWebhookSignature,
 } from '../whatsapp/signature.js';
@@ -348,41 +349,16 @@ async function processIncomingMessage(
   const senderName = resolveSenderName(payload);
 
   const startedAt = Date.now();
-  const presenceTargets = resolveChatPresenceTargets(payload);
-
-  // Mark incoming message read & set device online BEFORE starting typing indicator
-  // (sending any message/reaction stanza after chat-presence start clears WhatsApp typing UI)
-  await Promise.all([
+  const [, typing] = await Promise.all([
     gowa.markMessageAsRead(chatId, targetUserWaId),
-    gowa.sendPresence('available'),
+    startTypingSession(gowa, resolveChatPresenceTarget(payload)),
   ]);
-
-  const sendTyping = (action: 'start' | 'stop') =>
-    gowa.sendChatPresence(
-      presenceTargets.primary,
-      action,
-      presenceTargets.fallback
-    );
-
-  await sendTyping('start');
-  const typingTimer = setInterval(() => {
-    void sendTyping('start');
-  }, 5000);
-  typingTimer.unref?.();
 
   const existingBotMessageId = options.existingBotWaId;
 
   const createdEntities: CreatedEntity[] = [];
   const onEntityCreated = (entity: CreatedEntity) => {
     createdEntities.push(entity);
-  };
-
-  let typingStopped = false;
-  const stopTypingOnce = async () => {
-    if (typingStopped) return;
-    typingStopped = true;
-    clearInterval(typingTimer);
-    await sendTyping('stop');
   };
   try {
     let via: 'command' | 'gemini' | 'gemini+media' = 'command';
@@ -446,9 +422,7 @@ async function processIncomingMessage(
         quotedBody: payload.quoted_body,
         media: assistantMedia,
         onEntityCreated,
-        onTypingRefresh: async () => {
-          await sendTyping('start');
-        },
+        onTypingRefresh: typing.refresh,
       });
     } else {
       console.log(
@@ -473,14 +447,14 @@ async function processIncomingMessage(
 
     // Commands like /menu, /poll, /reset already dispatched a native Poll directly and returned ''
     if (replyText === '') {
-      await stopTypingOnce();
+      await typing.stop();
       console.log(
         `[webhook] Handled native poll command id=${targetUserWaId} chat=${chatId} durationMs=${Date.now() - startedAt}`
       );
       return;
     }
 
-    await stopTypingOnce();
+    await typing.stop();
 
     let finalBotMessageId: string | undefined;
     if (existingBotMessageId && replyText.length <= MAX_WHATSAPP_TEXT_LENGTH) {
@@ -535,7 +509,7 @@ async function processIncomingMessage(
         ? `Maaf, ${err.message}`
         : 'Maaf, terjadi kendala saat memproses pesanmu. Silakan coba lagi sebentar lagi.';
     try {
-      await stopTypingOnce();
+      await typing.stop();
       let errSentId: string | undefined;
       if (existingBotMessageId) {
         const updated = await gowa.updateMessage(chatId, existingBotMessageId, errMsg);
@@ -565,7 +539,7 @@ async function processIncomingMessage(
       console.error('[webhook] Failed sending error message:', sendErr);
     }
   } finally {
-    await stopTypingOnce();
+    await typing.stop();
   }
 }
 
@@ -577,18 +551,8 @@ async function handleEditedMessageEvent(
   const { db, config } = deps;
   if (payload.is_from_me === true) return;
 
-  const originalUserWaId = (
-    payload.original_message_id ||
-    payload.edited_message_id ||
-    payload.id ||
-    ''
-  ).trim();
-  const updatedBody = (
-    payload.body ??
-    payload.edited_text ??
-    payload.message ??
-    ''
-  ).trim();
+  const originalUserWaId = (payload.original_message_id || payload.id || '').trim();
+  const updatedBody = (payload.body ?? '').trim();
 
   if (!originalUserWaId || !updatedBody || !payload.chat_id) return;
 
@@ -750,9 +714,8 @@ export function registerWebhookRoutes(
     }
 
     if (event.event === 'message.edited') {
-      const origId =
-        payload.original_message_id || payload.edited_message_id || payload.id || '';
-      const newText = payload.body ?? payload.edited_text ?? payload.message ?? '';
+      const origId = payload.original_message_id || payload.id || '';
+      const newText = payload.body ?? '';
       const dedupKey = `edit:${origId}:${String(event.timestamp ?? '')}:${newText.slice(0, 64)}`;
       if (isWebhookProcessed(db, dedupKey)) {
         return c.json({ ok: true, duplicate: true });

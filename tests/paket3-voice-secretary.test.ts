@@ -142,10 +142,12 @@ describe('Paket 3: Gemini TTS Voice Note PTT & Personal Secretary', () => {
       if (url.endsWith('/user/my/contacts')) {
         return new Response(
           JSON.stringify({
-            results: [
-              { jid: targetBudi, full_name: 'Pak Budi Vendor' },
-              { jid: '6281377776666@s.whatsapp.net', push_name: 'Siti Finance' },
-            ],
+            results: {
+              data: [
+                { jid: targetBudi, name: 'Pak Budi Vendor' },
+                { jid: '6281377776666@s.whatsapp.net', name: 'Siti Finance' },
+              ],
+            },
           }),
           { status: 200 }
         );
@@ -202,7 +204,9 @@ describe('Paket 3: Gemini TTS Voice Note PTT & Personal Secretary', () => {
     const app = new Hono();
     registerWebhookRoutes(app, { db, gowa, ai: fakeAi, assistant, config });
 
-    const futureUtc = '2026-12-25T02:00:00.000Z';
+    const futureMs = Date.now() + 24 * 60 * 60 * 1000;
+    const futureUtc = new Date(futureMs).toISOString();
+    const afterFutureUtc = new Date(futureMs + 5 * 60 * 1000).toISOString();
     const pollId = await sendOutboundMessageApprovalPoll(db, gowa, {
       requesterChatId: ownerChat,
       targetJid: targetBudi,
@@ -246,7 +250,7 @@ describe('Paket 3: Gemini TTS Voice Note PTT & Personal Secretary', () => {
     await vi.waitFor(() => {
       expect(listScheduledMessages(db, ownerChat, 'pending')).toHaveLength(1);
     });
-    expect(getDueScheduledMessages(db, '2026-12-25T02:05:00.000Z')).toHaveLength(1);
+    expect(getDueScheduledMessages(db, afterFutureUtc)).toHaveLength(1);
 
     // React ❌ on confirmation message W-2 -> cancels scheduled outbound message!
     await postWebhook({

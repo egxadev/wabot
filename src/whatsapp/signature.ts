@@ -55,18 +55,18 @@ export function resolveSenderName(
   );
 }
 
-export function resolveChatPresenceTargets(
+export function resolveChatPresenceTarget(
   payload: Pick<GowaMessagePayload, 'chat_id' | 'chat_lid' | 'from_lid'>
-): { primary: string; fallback?: string } {
+): string {
   const chatId = normalizeJid(payload.chat_id) || (payload.chat_id ?? '').trim();
   if (chatId.endsWith('@g.us')) {
-    return { primary: chatId };
+    return chatId;
   }
 
   const lid = normalizeJid(payload.chat_lid) || normalizeJid(payload.from_lid);
-  if (lid && lid.endsWith('@lid') && lid !== chatId) {
-    return { primary: lid, fallback: chatId };
+  if (lid && lid.endsWith('@lid')) {
+    return lid;
   }
 
-  return { primary: chatId };
+  return chatId;
 }

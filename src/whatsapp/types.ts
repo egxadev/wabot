@@ -51,9 +51,6 @@ export interface GowaMessagePayload {
   reacted_message_id?: string;
   // Edited event fields (event = "message.edited")
   original_message_id?: string;
-  edited_message_id?: string;
-  message?: string;
-  edited_text?: string;
   // Revoked event fields (event = "message.revoked")
   revoked_message_id?: string;
   revoked_from_me?: boolean;
@@ -105,29 +102,23 @@ export interface SendAudioRequest {
 export interface GowaContact {
   jid: string;
   name?: string;
-  full_name?: string;
-  push_name?: string;
-  first_name?: string;
 }
 
 export interface GowaGroupParticipant {
   jid: string;
   phone_number?: string;
   display_name?: string;
-  push_name?: string;
   is_admin?: boolean;
   is_super_admin?: boolean;
 }
 
 export interface SendMessageResponse {
-  code?: string | number;
   results?: {
     message_id?: string;
   };
 }
 
 export interface DownloadMediaResponse {
-  code?: string | number;
   results?: {
     file_path?: string;
     file_url?: string;

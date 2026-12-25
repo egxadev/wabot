@@ -76,19 +76,21 @@ describe('Paket 2: Interactive Polls, Approval Polls, Group Roster & Auto-Mentio
       if (url.includes('/group/participants')) {
         return new Response(
           JSON.stringify({
-            results: [
-              {
-                jid: '6289500001111:3@s.whatsapp.net',
-                phone_number: '6289500001111',
-                display_name: 'Budi Santoso',
-                is_admin: true,
-              },
-              {
-                jid: '6289500002222@s.whatsapp.net',
-                phone_number: '6289500002222',
-                is_admin: false,
-              },
-            ],
+            results: {
+              data: [
+                {
+                  jid: '6289500001111:3@s.whatsapp.net',
+                  phone_number: '6289500001111',
+                  display_name: 'Budi Santoso',
+                  is_admin: true,
+                },
+                {
+                  jid: '6289500002222@s.whatsapp.net',
+                  phone_number: '6289500002222',
+                  is_admin: false,
+                },
+              ],
+            },
           }),
           { status: 200 }
         );

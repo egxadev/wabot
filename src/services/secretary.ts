@@ -64,13 +64,7 @@ export async function searchContacts(
     const key = phone || normJid;
     if (seen.has(key)) continue;
 
-    const name = (
-      c.full_name ||
-      c.name ||
-      c.push_name ||
-      c.first_name ||
-      ''
-    ).trim();
+    const name = (c.name ?? '').trim();
     const display = name || (phone ? `+${phone}` : normJid);
 
     const matchName = q.length > 0 && display.toLowerCase().includes(q);

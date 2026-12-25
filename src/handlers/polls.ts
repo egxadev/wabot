@@ -18,10 +18,13 @@ import {
 } from '../db/polls.js';
 import { deleteTransactionsByRange } from '../db/transactions.js';
 import { formatUtcIsoToLocal, getTodayDate } from '../utils/date.js';
-import type { GowaClient } from '../whatsapp/client.js';
+import {
+  startTypingSession,
+  type GowaClient,
+} from '../whatsapp/client.js';
 import {
   extractPhoneFromJid,
-  resolveChatPresenceTargets,
+  resolveChatPresenceTarget,
   resolveSenderName,
 } from '../whatsapp/signature.js';
 import type { GowaMessagePayload } from '../whatsapp/types.js';
@@ -440,33 +443,7 @@ export async function handlePollVoteEvent(
     if (!cmdText) return;
 
     const isGroup = chatId.endsWith('@g.us');
-    const presenceTargets = resolveChatPresenceTargets(payload);
-    await gowa.sendPresence('available');
-    await gowa.sendChatPresence(
-      presenceTargets.primary,
-      'start',
-      presenceTargets.fallback
-    );
-    const typingTimer = setInterval(() => {
-      void gowa.sendChatPresence(
-        presenceTargets.primary,
-        'start',
-        presenceTargets.fallback
-      );
-    }, 5000);
-    typingTimer.unref?.();
-
-    let typingStopped = false;
-    const stopTypingOnce = async () => {
-      if (typingStopped) return;
-      typingStopped = true;
-      clearInterval(typingTimer);
-      await gowa.sendChatPresence(
-        presenceTargets.primary,
-        'stop',
-        presenceTargets.fallback
-      );
-    };
+    const typing = await startTypingSession(gowa, resolveChatPresenceTarget(payload));
 
     try {
       const replyText = await handleCommand({
@@ -485,7 +462,7 @@ export async function handlePollVoteEvent(
         text: cmdText,
       });
 
-      await stopTypingOnce();
+      await typing.stop();
       if (!replyText) return;
 
       const sent = await gowa.sendMessage({
@@ -504,7 +481,7 @@ export async function handlePollVoteEvent(
       });
       console.log(`[poll] Executed menu action "${cmdText}" for chat=${chatId}`);
     } catch (err) {
-      await stopTypingOnce();
+      await typing.stop();
       console.error(`[poll] Failed menu action "${cmdText}" for chat=${chatId}:`, err);
       await gowa.sendMessage({
         phone: chatId,
@@ -513,7 +490,7 @@ export async function handlePollVoteEvent(
         reply_message_id: isGroup ? pollWaId : undefined,
       });
     } finally {
-      await stopTypingOnce();
+      await typing.stop();
     }
   }
 }
