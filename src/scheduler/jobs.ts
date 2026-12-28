@@ -25,6 +25,7 @@ import {
   recordMessageAction,
 } from '../db/message-actions.js';
 import { pruneOldPolls } from '../db/polls.js';
+import { pruneOldThreadPosts } from '../db/threads.js';
 import type { GowaClient } from '../whatsapp/client.js';
 import { getCurrentHour, getTodayDate } from '../utils/date.js';
 import { generateBtcAnalysis } from '../services/btc.js';
@@ -36,6 +37,11 @@ import {
   formatTriggeredPriceAlert,
   isPriceAlertTriggered,
 } from '../services/alerts.js';
+import {
+  createThreadsClientFromConfig,
+  runAutoLinkInsightsTick,
+  runScheduledThreadsCuratorTick,
+} from '../services/threads.js';
 
 interface SchedulerDependencies {
   db: AppDatabase;
@@ -326,7 +332,69 @@ export function startScheduler(deps: SchedulerDependencies): {
     )
   );
 
-  // 6. Daily SQLite cleanup at 03:00
+  // 6. Threads Auto-Link Affiliate Watcher (every 15 minutes; zero network calls if idle)
+  const threadsClient = createThreadsClientFromConfig(config);
+  let threadsAutoLinkRunning = false;
+  tasks.push(
+    cron.schedule(
+      '*/15 * * * *',
+      () => {
+        if (threadsAutoLinkRunning) return;
+        threadsAutoLinkRunning = true;
+        void (async () => {
+          try {
+            const res = await runAutoLinkInsightsTick({
+              db,
+              gowa,
+              threads: threadsClient,
+            });
+            if (res.autoLinked > 0) {
+              console.log(
+                `[scheduler:threads] Auto-linked ${res.autoLinked}/${res.checked} published post(s)`
+              );
+            }
+          } finally {
+            threadsAutoLinkRunning = false;
+          }
+        })();
+      },
+      cronOpts
+    )
+  );
+
+  // 7. Daily Threads Affiliate Auto-Curator (checked hourly at THREADS_CURATOR_HOUR)
+  let lastCuratedDate = '';
+  tasks.push(
+    cron.schedule(
+      '0 * * * *',
+      () => {
+        const curatorHour = config.threadsCuratorHour ?? 10;
+        if (getCurrentHour(config.timezone) !== curatorHour) return;
+        const today = getTodayDate(config.timezone);
+        if (lastCuratedDate === today) return;
+        lastCuratedDate = today;
+
+        void (async () => {
+          const count = await runScheduledThreadsCuratorTick({
+            db,
+            gowa,
+            ai,
+            model: config.geminiModel,
+            timeZone: config.timezone,
+            autoLinkMinViews: config.threadsAutoLinkMinViews ?? 100,
+          });
+          if (count > 0) {
+            console.log(
+              `[scheduler:threads] Sent ${count} daily curated draft(s) for interactive review`
+            );
+          }
+        })();
+      },
+      cronOpts
+    )
+  );
+
+  // 8. Daily SQLite cleanup at 03:00
   tasks.push(
     cron.schedule(
       '0 3 * * *',
@@ -337,8 +405,9 @@ export function startScheduler(deps: SchedulerDependencies): {
           const deletedActions = pruneOldMessageActions(db);
           const deletedPolls = pruneOldPolls(db);
           const deletedScheduled = pruneOldScheduledMessages(db);
+          const deletedThreads = pruneOldThreadPosts(db);
           console.log(
-            `[scheduler:cleanup] Pruned webhooks=${res.deletedWebhooks} messages=${res.deletedMessages} groupLogs=${deletedGroupLogs} actions=${deletedActions} polls=${deletedPolls} scheduled=${deletedScheduled}`
+            `[scheduler:cleanup] Pruned webhooks=${res.deletedWebhooks} messages=${res.deletedMessages} groupLogs=${deletedGroupLogs} actions=${deletedActions} polls=${deletedPolls} scheduled=${deletedScheduled} rejectedThreads=${deletedThreads}`
           );
         } catch (err) {
           console.error('[scheduler:cleanup] Failed pruning old data:', err);

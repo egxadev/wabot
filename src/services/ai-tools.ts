@@ -49,6 +49,18 @@ import {
   sendResetApprovalPoll,
   summarizePollTally,
 } from '../handlers/polls.js';
+import {
+  addAffiliateProduct,
+  deleteAffiliateProduct,
+  listAffiliateProducts,
+  listThreadPosts,
+} from '../db/threads.js';
+import {
+  generateAndStoreCuratedDraft,
+  sendDraftReviewInteractive,
+  sendPostInsightsInteractive,
+  ThreadsClient,
+} from './threads.js';
 import type { GowaClient } from '../whatsapp/client.js';
 import type { AssistantContext } from './ai.js';
 
@@ -595,17 +607,96 @@ export const TOOL_DECLARATIONS: FunctionDeclaration[] = [
   {
     name: 'update_subscription',
     description:
-      'Aktifkan atau nonaktifkan jadwal otomatis (analisa BTC tiap 3 jam, laporan keuangan harian 23:00, pengingat tagihan) untuk chat ini.',
+      'Aktifkan atau nonaktifkan jadwal otomatis (analisa BTC tiap 3 jam, laporan keuangan harian 23:00, pengingat tagihan, atau kurator Threads harian) untuk chat ini.',
     parametersJsonSchema: {
       type: 'object',
       properties: {
         feature: {
           type: 'string',
-          enum: ['btc', 'finance_report', 'bill_reminder', 'all'],
+          enum: ['btc', 'finance_report', 'bill_reminder', 'threads', 'all'],
         },
         enabled: { type: 'boolean' },
       },
       required: ['feature', 'enabled'],
+    },
+  },
+  {
+    name: 'add_affiliate_product',
+    description:
+      'Simpan produk beserta link affiliate ke katalog untuk bahan kurasi konten Threads.',
+    parametersJsonSchema: {
+      type: 'object',
+      properties: {
+        name: {
+          type: 'string',
+          description: 'Nama produk atau layanan, misal: Lampu Monitor Baseus.',
+        },
+        niche: {
+          type: 'string',
+          description: 'Kategori/niche, misal: Desk Setup, AI Tools, Gadget, Skincare.',
+        },
+        affiliate_url: {
+          type: 'string',
+          description: 'URL link affiliate lengkap diawali http:// atau https://.',
+        },
+        selling_points: {
+          type: 'string',
+          description: 'Ringkasan keunggulan, manfaat utama, atau kisaran harga produk.',
+        },
+      },
+      required: ['name', 'niche', 'affiliate_url', 'selling_points'],
+    },
+  },
+  {
+    name: 'list_affiliate_products',
+    description: 'Lihat daftar katalog produk & link affiliate yang tersimpan di chat ini.',
+    parametersJsonSchema: {
+      type: 'object',
+      properties: {},
+    },
+  },
+  {
+    name: 'delete_affiliate_product',
+    description: 'Hapus produk affiliate dari katalog berdasarkan ID.',
+    parametersJsonSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'number', description: 'ID produk affiliate.' },
+      },
+      required: ['id'],
+    },
+  },
+  {
+    name: 'create_threads_draft',
+    description:
+      'Riset dan buat draf utas kurasi Threads (lengkap dengan strategi reply link affiliate) lalu kirim kartu review interaktif (/send/interactive) ke WhatsApp untuk di-approve/revisi/reject user.',
+    parametersJsonSchema: {
+      type: 'object',
+      properties: {
+        topic: {
+          type: 'string',
+          description:
+            'Opsional topik/sudut pandang utas yang diinginkan. Kosongkan jika ingin dipilihkan otomatis dari katalog produk affiliate.',
+        },
+        product_id: {
+          type: 'number',
+          description: 'Opsional ID produk affiliate spesifik yang ingin diangkat.',
+        },
+      },
+    },
+  },
+  {
+    name: 'get_threads_insights',
+    description:
+      'Cek performa (views, likes, replies, reposts) post Threads yang sudah tayang dan kirim kartu insights interaktif.',
+    parametersJsonSchema: {
+      type: 'object',
+      properties: {
+        post_id: {
+          type: 'number',
+          description: 'Opsional ID post lokal. Kosongkan untuk post tayang terbaru.',
+        },
+      },
     },
   },
 ];
@@ -618,6 +709,8 @@ interface ToolRuntimeDeps {
   timeZone: string;
   ttsModel?: string;
   ttsVoice?: string;
+  threadsClient?: ThreadsClient;
+  threadsAutoLinkMinViews?: number;
 }
 
 export async function executeAssistantTool(
@@ -1173,6 +1266,7 @@ export async function executeAssistantTool(
         'btc',
         'finance_report',
         'bill_reminder',
+        'threads',
         'all',
       ];
       if (!valid.includes(featureRaw as SubscriptionFeature | 'all')) {
@@ -1185,6 +1279,97 @@ export async function executeAssistantTool(
         Boolean(args.enabled)
       );
       return { success: true, subscription: sub };
+    }
+
+    case 'add_affiliate_product': {
+      const affiliateUrl = String(args.affiliate_url ?? '').trim();
+      if (!/^https?:\/\//i.test(affiliateUrl)) {
+        return { error: 'affiliate_url harus berupa URL valid (http/https).' };
+      }
+      const product = addAffiliateProduct(db, {
+        chat_id: ctx.chatId,
+        name: String(args.name ?? '').trim() || 'Produk Affiliate',
+        niche: String(args.niche ?? '').trim() || 'Umum',
+        affiliate_url: affiliateUrl,
+        selling_points: String(args.selling_points ?? '').trim() || '-',
+      });
+      return { success: true, product };
+    }
+
+    case 'list_affiliate_products': {
+      const products = listAffiliateProducts(db, ctx.chatId);
+      return { success: true, count: products.length, products };
+    }
+
+    case 'delete_affiliate_product': {
+      const id = Number(args.id);
+      const deleted = deleteAffiliateProduct(db, ctx.chatId, id);
+      return { success: deleted, id };
+    }
+
+    case 'create_threads_draft': {
+      const topic =
+        typeof args.topic === 'string' && args.topic.trim()
+          ? args.topic.trim()
+          : undefined;
+      const productId =
+        typeof args.product_id === 'number' && Number.isInteger(args.product_id)
+          ? args.product_id
+          : undefined;
+
+      const draft = await generateAndStoreCuratedDraft(
+        {
+          db,
+          ai,
+          model,
+          timeZone,
+          autoLinkMinViews: deps.threadsAutoLinkMinViews ?? 100,
+        },
+        { chatId: ctx.chatId, topic, productId }
+      );
+      const waId = await sendDraftReviewInteractive(
+        { db, gowa },
+        ctx.chatId,
+        draft
+      );
+      return {
+        success: true,
+        draft_id: draft.id,
+        topic: draft.topic,
+        post_count: draft.posts.length,
+        has_affiliate_reply: Boolean(draft.affiliate_reply_text),
+        interactive_message_id: waId ?? null,
+        note: 'Kartu review interaktif sudah dikirim ke WhatsApp. Cukup beri jawaban 1 kalimat singkat meminta user menekan tombol Approve / Revisi / Reject pada kartu di atas (jangan tulis ulang seluruh isi utas).',
+      };
+    }
+
+    case 'get_threads_insights': {
+      const postId =
+        typeof args.post_id === 'number' && Number.isInteger(args.post_id)
+          ? args.post_id
+          : undefined;
+      const threads =
+        deps.threadsClient ?? new ThreadsClient({ userId: '', accessToken: '' });
+
+      if (threads.isConfigured()) {
+        await sendPostInsightsInteractive({ db, gowa, threads }, ctx.chatId, postId);
+        return {
+          success: true,
+          sent_interactive_card: true,
+          note: 'Kartu insights interaktif sudah dikirim ke chat.',
+        };
+      }
+
+      const stored = listThreadPosts(db, ctx.chatId, {
+        status: 'published',
+        limit: 5,
+      });
+      return {
+        success: true,
+        configured: false,
+        stored_posts: stored,
+        note: 'THREADS_USER_ID / THREADS_ACCESS_TOKEN belum diisi, menampilkan metrik terakhir di database.',
+      };
     }
 
     default:

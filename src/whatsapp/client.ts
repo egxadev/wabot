@@ -3,9 +3,11 @@ import type {
   DownloadMediaResponse,
   GowaContact,
   GowaGroupParticipant,
+  GowaMessagePayload,
   SendAudioRequest,
   SendFileRequest,
   SendImageRequest,
+  SendInteractiveRequest,
   SendMessageRequest,
   SendMessageResponse,
   SendPollRequest,
@@ -97,6 +99,16 @@ export function extractMentionJidsFromText(text: string): string[] {
     seen.add(`${match[1]}@s.whatsapp.net`);
   }
   return Array.from(seen);
+}
+
+export function extractInteractiveSelectionId(
+  payload: Pick<GowaMessagePayload, 'selected_id' | 'selection' | 'body'>
+): string {
+  const direct =
+    payload.selected_id?.trim() || payload.selection?.selected_id?.trim();
+  if (direct) return direct;
+  const match = /^Selected option\s+(\S+)$/i.exec((payload.body ?? '').trim());
+  return match ? match[1].trim() : '';
 }
 
 export async function startTypingSession(
@@ -342,6 +354,37 @@ export class GowaClient {
     if (!res.ok) {
       const errorText = await res.text().catch(() => '');
       throw new Error(`GOWA sendPoll failed (${res.status}): ${errorText}`);
+    }
+
+    const data = (await res.json().catch(() => ({}))) as SendMessageResponse;
+    return { messageId: data.results?.message_id };
+  }
+
+  async sendInteractive(
+    req: SendInteractiveRequest
+  ): Promise<{ messageId?: string }> {
+    const payload: Record<string, unknown> = {
+      phone: req.phone,
+      body: req.body.trim(),
+      buttons: req.buttons,
+    };
+    if (req.header?.trim()) {
+      payload.header = req.header.trim();
+    }
+    if (req.footer?.trim()) {
+      payload.footer = req.footer.trim().slice(0, 250);
+    }
+
+    const res = await this.fetchImpl(`${this.baseUrl}/send/interactive`, {
+      method: 'POST',
+      headers: this.jsonHeaders(),
+      signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
+      body: JSON.stringify(payload),
+    });
+
+    if (!res.ok) {
+      const errorText = await res.text().catch(() => '');
+      throw new Error(`GOWA sendInteractive failed (${res.status}): ${errorText}`);
     }
 
     const data = (await res.json().catch(() => ({}))) as SendMessageResponse;

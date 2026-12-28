@@ -1,6 +1,10 @@
 import type { AppDatabase } from './index.js';
 
-export type SubscriptionFeature = 'btc' | 'finance_report' | 'bill_reminder';
+export type SubscriptionFeature =
+  | 'btc'
+  | 'finance_report'
+  | 'bill_reminder'
+  | 'threads';
 export type ResponseStyle = 'profesional' | 'kasual' | 'to_the_point' | 'humoris';
 
 const DEFAULT_RESPONSE_STYLE: ResponseStyle = 'kasual';
@@ -100,6 +104,7 @@ interface ChatSubscription {
   btc_enabled: boolean;
   finance_report_enabled: boolean;
   bill_reminder_enabled: boolean;
+  threads_curator_enabled: boolean;
   response_style: ResponseStyle;
   updated_at: string;
 }
@@ -109,6 +114,7 @@ interface RawChatSubscription {
   btc_enabled: number;
   finance_report_enabled: number;
   bill_reminder_enabled: number;
+  threads_curator_enabled?: number;
   response_style?: string;
   updated_at: string;
 }
@@ -117,6 +123,7 @@ const FEATURE_COLUMN: Record<SubscriptionFeature, string> = {
   btc: 'btc_enabled',
   finance_report: 'finance_report_enabled',
   bill_reminder: 'bill_reminder_enabled',
+  threads: 'threads_curator_enabled',
 };
 
 function mapRow(row: RawChatSubscription): ChatSubscription {
@@ -125,6 +132,7 @@ function mapRow(row: RawChatSubscription): ChatSubscription {
     btc_enabled: row.btc_enabled === 1,
     finance_report_enabled: row.finance_report_enabled === 1,
     bill_reminder_enabled: row.bill_reminder_enabled === 1,
+    threads_curator_enabled: row.threads_curator_enabled === 1,
     response_style: normalizeStoredStyle(row.response_style),
     updated_at: row.updated_at,
   };
@@ -152,6 +160,7 @@ export function getSubscription(db: AppDatabase, chatId: string): ChatSubscripti
     btc_enabled: false,
     finance_report_enabled: false,
     bill_reminder_enabled: true,
+    threads_curator_enabled: false,
     response_style: DEFAULT_RESPONSE_STYLE,
     updated_at: new Date().toISOString(),
   };

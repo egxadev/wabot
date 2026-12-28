@@ -22,6 +22,7 @@ export function initDatabase(dbPath: string): AppDatabase {
       btc_enabled INTEGER NOT NULL DEFAULT 0,
       finance_report_enabled INTEGER NOT NULL DEFAULT 0,
       bill_reminder_enabled INTEGER NOT NULL DEFAULT 1,
+      threads_curator_enabled INTEGER NOT NULL DEFAULT 0,
       response_style TEXT NOT NULL DEFAULT 'kasual',
       updated_at TEXT NOT NULL
     );
@@ -193,6 +194,48 @@ export function initDatabase(dbPath: string): AppDatabase {
       ON scheduled_messages (status, send_at);
     CREATE INDEX IF NOT EXISTS idx_scheduled_messages_requester
       ON scheduled_messages (requester_chat_id, status, send_at);
+
+    CREATE TABLE IF NOT EXISTS affiliate_products (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      chat_id TEXT NOT NULL,
+      name TEXT NOT NULL,
+      niche TEXT NOT NULL,
+      affiliate_url TEXT NOT NULL,
+      selling_points TEXT NOT NULL,
+      last_curated_at TEXT,
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_affiliate_products_chat
+      ON affiliate_products (chat_id, id);
+
+    CREATE TABLE IF NOT EXISTS thread_posts (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      chat_id TEXT NOT NULL,
+      topic TEXT NOT NULL,
+      posts_json TEXT NOT NULL,
+      affiliate_product_id INTEGER,
+      affiliate_reply_text TEXT,
+      auto_link_min_views INTEGER NOT NULL DEFAULT 100,
+      status TEXT NOT NULL DEFAULT 'draft' CHECK(status IN ('draft', 'published', 'rejected')),
+      awaiting_revision INTEGER NOT NULL DEFAULT 0,
+      review_wa_id TEXT,
+      root_thread_id TEXT,
+      last_thread_id TEXT,
+      permalink TEXT,
+      affiliate_reply_thread_id TEXT,
+      views INTEGER NOT NULL DEFAULT 0,
+      likes INTEGER NOT NULL DEFAULT 0,
+      replies_count INTEGER NOT NULL DEFAULT 0,
+      reposts INTEGER NOT NULL DEFAULT 0,
+      published_at TEXT,
+      last_metrics_at TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_thread_posts_chat_status
+      ON thread_posts (chat_id, status, id);
+    CREATE INDEX IF NOT EXISTS idx_thread_posts_autolink
+      ON thread_posts (status, affiliate_reply_thread_id);
   `);
 
   // Idempotent migration for existing databases created before response_style existed
@@ -202,6 +245,11 @@ export function initDatabase(dbPath: string): AppDatabase {
   if (!subColumns.some((col) => col.name === 'response_style')) {
     db.exec(
       `ALTER TABLE chat_subscriptions ADD COLUMN response_style TEXT NOT NULL DEFAULT 'kasual'`
+    );
+  }
+  if (!subColumns.some((col) => col.name === 'threads_curator_enabled')) {
+    db.exec(
+      `ALTER TABLE chat_subscriptions ADD COLUMN threads_curator_enabled INTEGER NOT NULL DEFAULT 0`
     );
   }
 

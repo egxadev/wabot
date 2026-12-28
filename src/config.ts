@@ -33,6 +33,15 @@ const envSchema = z.object({
   GEMINI_TTS_MODEL: z.string().min(1).default('gemini-2.5-flash-preview-tts'),
   GEMINI_TTS_VOICE: z.string().min(1).default('Kore'),
   BILL_REMINDER_HOUR: z.coerce.number().int().min(0).max(23).default(9),
+  THREADS_USER_ID: z.string().default(''),
+  THREADS_ACCESS_TOKEN: z.string().default(''),
+  THREADS_API_BASE_URL: z
+    .string()
+    .url()
+    .default('https://graph.threads.net/v1.0')
+    .transform((v) => v.replace(/\/+$/, '')),
+  THREADS_AUTO_LINK_MIN_VIEWS: z.coerce.number().int().min(0).default(100),
+  THREADS_CURATOR_HOUR: z.coerce.number().int().min(0).max(23).default(10),
 });
 
 export interface AppConfig {
@@ -53,6 +62,11 @@ export interface AppConfig {
   geminiTtsModel: string;
   geminiTtsVoice: string;
   billReminderHour: number;
+  threadsUserId?: string;
+  threadsAccessToken?: string;
+  threadsApiBaseUrl?: string;
+  threadsAutoLinkMinViews?: number;
+  threadsCuratorHour?: number;
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
@@ -79,5 +93,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     geminiTtsModel: parsed.GEMINI_TTS_MODEL,
     geminiTtsVoice: parsed.GEMINI_TTS_VOICE,
     billReminderHour: parsed.BILL_REMINDER_HOUR,
+    threadsUserId: parsed.THREADS_USER_ID.trim(),
+    threadsAccessToken: parsed.THREADS_ACCESS_TOKEN.trim(),
+    threadsApiBaseUrl: parsed.THREADS_API_BASE_URL,
+    threadsAutoLinkMinViews: parsed.THREADS_AUTO_LINK_MIN_VIEWS,
+    threadsCuratorHour: parsed.THREADS_CURATOR_HOUR,
   };
 }

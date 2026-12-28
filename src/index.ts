@@ -6,6 +6,7 @@ import { initDatabase } from './db/index.js';
 import { ensureDefaultChat } from './db/chats.js';
 import { GowaClient } from './whatsapp/client.js';
 import { AssistantService } from './services/ai.js';
+import { createThreadsClientFromConfig } from './services/threads.js';
 import { registerWebhookRoutes } from './handlers/webhook.js';
 import { startScheduler } from './scheduler/jobs.js';
 
@@ -23,6 +24,7 @@ const gowa = new GowaClient({
   deviceId: config.wapiDeviceId,
 });
 
+const threads = createThreadsClientFromConfig(config);
 const ai = new GoogleGenAI({ apiKey: config.geminiApiKey });
 const assistant = new AssistantService(
   db,
@@ -31,11 +33,20 @@ const assistant = new AssistantService(
   config.geminiModel,
   config.timezone,
   config.geminiTtsModel,
-  config.geminiTtsVoice
+  config.geminiTtsVoice,
+  threads,
+  config.threadsAutoLinkMinViews ?? 100
 );
 
 const app = new Hono();
-const webhook = registerWebhookRoutes(app, { db, gowa, ai, assistant, config });
+const webhook = registerWebhookRoutes(app, {
+  db,
+  gowa,
+  ai,
+  assistant,
+  config,
+  threads,
+});
 
 const scheduler = startScheduler({ db, gowa, ai, config });
 

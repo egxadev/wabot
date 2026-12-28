@@ -20,7 +20,12 @@ import {
 } from '../db/message-actions.js';
 import { logGroupMessage } from '../db/group-logs.js';
 import {
+  getAwaitingRevisionDraft,
+  setThreadDraftAwaitingRevision,
+} from '../db/threads.js';
+import {
   DEFAULT_MAX_MEDIA_BYTES,
+  extractInteractiveSelectionId,
   inferMimeTypeFromPath,
   MAX_WHATSAPP_TEXT_LENGTH,
   normalizeMimeType,
@@ -47,6 +52,14 @@ import {
   rollbackEntities,
 } from './interactive.js';
 import { handlePollVoteEvent } from './polls.js';
+import {
+  createThreadsClientFromConfig,
+  handleThreadsInteractiveSelection,
+  reviseAndStoreDraft,
+  sendDraftReviewInteractive,
+  THREADS_BUTTON_PREFIX,
+  type ThreadsClient,
+} from '../services/threads.js';
 
 type SupportedMediaKind = 'image' | 'audio' | 'document';
 
@@ -315,6 +328,7 @@ interface WebhookDependencies {
   ai: GoogleGenAI;
   assistant: AssistantService;
   config: AppConfig;
+  threads?: ThreadsClient;
 }
 
 function formatStoredUserContent(
@@ -363,8 +377,37 @@ async function processIncomingMessage(
   try {
     let via: 'command' | 'gemini' | 'gemini+media' = 'command';
     let replyText: string | null = null;
+    const threadsClient =
+      deps.threads ?? createThreadsClientFromConfig(config);
 
-    if (!media) {
+    // Handle active Threads draft revision mode before normal command/Gemini flow
+    if (!media && !cleanedText.startsWith('/')) {
+      const awaitingDraft = getAwaitingRevisionDraft(db, chatId);
+      if (awaitingDraft) {
+        if (/^(batal|cancel)$/i.test(cleanedText)) {
+          setThreadDraftAwaitingRevision(db, chatId, awaitingDraft.id, false);
+          replyText = `❎ Mode revisi untuk Draft Threads #${awaitingDraft.id} dibatalkan.`;
+        } else {
+          const revised = await reviseAndStoreDraft(
+            { db, ai, model: config.geminiModel },
+            {
+              chatId,
+              draftId: awaitingDraft.id,
+              instruction: cleanedText,
+            }
+          );
+          await sendDraftReviewInteractive(
+            { db, gowa },
+            chatId,
+            revised,
+            `✏️ Hasil Revisi Draft #${revised.id}`
+          );
+          replyText = '';
+        }
+      }
+    }
+
+    if (!media && replyText === null) {
       replyText = await handleCommand({
         db,
         ai,
@@ -374,6 +417,9 @@ async function processIncomingMessage(
         ttsVoice: config.geminiTtsVoice,
         timeZone: config.timezone,
         billReminderHour: config.billReminderHour,
+        threadsCuratorHour: config.threadsCuratorHour,
+        threadsAutoLinkMinViews: config.threadsAutoLinkMinViews,
+        threadsClient,
         chatId,
         isGroup,
         senderJid,
@@ -734,6 +780,26 @@ export function registerWebhookRoutes(
         `[webhook] Ignored event=${String(event.event ?? 'unknown')} hasPayload=true keys=${Object.keys(event).join(',')}`
       );
       return c.json({ ok: true, ignored: true });
+    }
+
+    // Handle experimental GOWA /send/interactive button & list selections
+    const selectedButtonId = extractInteractiveSelectionId(payload);
+    if (selectedButtonId.startsWith(THREADS_BUTTON_PREFIX)) {
+      const btnKey = `ibtn:${payload.id ?? ''}:${selectedButtonId}:${String(event.timestamp ?? '')}`;
+      if (isWebhookProcessed(db, btnKey)) {
+        return c.json({ ok: true, duplicate: true });
+      }
+      markWebhookProcessed(db, btnKey);
+      if (payload.chat_id && payload.is_from_me !== true) {
+        enqueueChatTask(payload.chat_id, async () => {
+          await handleThreadsInteractiveSelection(
+            deps,
+            payload,
+            selectedButtonId
+          );
+        });
+      }
+      return c.json({ ok: true });
     }
 
     // Handle native WhatsApp Poll vote interactions (delivered inside event="message")

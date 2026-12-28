@@ -152,6 +152,10 @@ Dirancang ringan untuk berjalan stabil 24/7 di VPS maupun mini-server seperti **
 | `GEMINI_TTS_MODEL` | Tidak | `gemini-2.5-flash-preview-tts` | Model Gemini TTS untuk fitur Voice Note (`/suara`). |
 | `GEMINI_TTS_VOICE` | Tidak | `Kore` | Nama voice prebuilt Gemini TTS (mis. `Kore`, `Puck`, `Aoede`, dll.). |
 | `BILL_REMINDER_HOUR` | Tidak | `9` | Jam mulai pengiriman pengingat tagihan harian (`0`–`23`). |
+| `THREADS_USER_ID` | Tidak | `""` | User ID akun Meta Threads untuk publikasi utas & pengecekan insights. |
+| `THREADS_ACCESS_TOKEN` | Tidak | `""` | OAuth User Access Token Meta Threads (`threads_basic`, `threads_content_publish`, `threads_manage_insights`). |
+| `THREADS_AUTO_LINK_MIN_VIEWS` | Tidak | `100` | Minimum `views` utas utama sebelum bot otomatis mengirim *reply* berisi link affiliate (`0` = kirim langsung). |
+| `THREADS_CURATOR_HOUR` | Tidak | `10` | Jam pengiriman draf kurasi Threads harian otomatis (`0`–`23`) untuk chat yang mengaktifkan `/subscribe threads`. |
 
 ---
 
@@ -263,6 +267,13 @@ pm2 restart wabot
 | **Sekretaris Pribadi** | `/kontak <nama/nomor>` | Mencari kontak WhatsApp (khusus Personal Chat). |
 | | `/jadwalpesan` | Melihat antrean pesan keluar terjadwal (khusus Personal Chat). |
 | | `/jadwalpesan hapus <id>` | Membatalkan pengiriman pesan terjadwal `#id` (khusus Personal Chat). |
+| **Threads Affiliate Curator** | `/threads` | Membuka **Dashboard Interaktif** (`POST /send/interactive` `single_select`) untuk kurasi & review draf. |
+| | `/threads buat [topik]` | Riset & buat draf utas kurasi + kirim kartu **Approve / Revisi / Reject** interaktif. |
+| | `/threads draft [id]` | Menampilkan ulang kartu review interaktif untuk draf pending. |
+| | `/threads insights [id]` | Mengecek `views`, `likes`, `replies`, `reposts` post Threads secara real-time. |
+| | `/affiliate` | Melihat katalog produk & link affiliate yang tersimpan di chat ini. |
+| | `/affiliate tambah <Nama> \| <Niche> \| <URL> \| <Info>` | Menyimpan produk beserta link affiliate untuk bahan kurasi AI. |
+| | `/affiliate hapus <id>` | Menghapus produk affiliate `#id`. |
 
 ---
 

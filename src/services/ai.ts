@@ -7,6 +7,7 @@ import { getRecentMessages } from '../db/messages.js';
 import { getCurrentDateTimeString, getTodayDate } from '../utils/date.js';
 import type { GowaClient } from '../whatsapp/client.js';
 import { executeAssistantTool, TOOL_DECLARATIONS } from './ai-tools.js';
+import type { ThreadsClient } from './threads.js';
 
 export interface AssistantMedia {
   dataBase64: string;
@@ -33,7 +34,9 @@ export class AssistantService {
     private readonly model: string,
     private readonly timeZone: string,
     private readonly ttsModel = 'gemini-2.5-flash-preview-tts',
-    private readonly ttsVoice = 'Kore'
+    private readonly ttsVoice = 'Kore',
+    private readonly threadsClient?: ThreadsClient,
+    private readonly threadsAutoLinkMinViews = 100
   ) {}
 
   private buildSystemInstruction(ctx: AssistantContext): string {
@@ -86,6 +89,8 @@ export class AssistantService {
       '- Jika user meminta jawaban menggunakan suara / Voice Note ("balas pakai VN", "bacakan pakai suara"), panggil send_voice_note dengan naskah lisan bahasa Indonesia yang natural dan ringkas.',
       '- Di Personal Chat, jika user meminta mengirim atau menjadwalkan pesan WhatsApp ke kontak/orang lain, cari dulu nomornya dengan search_contacts (jika hanya menyebut nama), lalu panggil request_outbound_message_poll agar user menyetujui lewat Poll Konfirmasi 1-tap sebelum pesan dikirim.',
       '- Jika user meminta mengubah gaya bahasa/nada respon bot (profesional, kasual/santai, to_the_point/singkat, atau humoris), panggil set_response_style.',
+      '- Jika user ingin menyimpan/melihat/menghapus produk atau link affiliate untuk Threads, gunakan add_affiliate_product, list_affiliate_products, atau delete_affiliate_product.',
+      '- Jika user meminta dibuatkan draf post/utas/kurasi Threads, panggil create_threads_draft. Karena kartu review interaktif otomatis dikirim oleh tool tersebut, balas singkat 1 kalimat saja tanpa menyalin ulang isi utas. Untuk cek performa/views post Threads, panggil get_threads_insights.',
       '- Jangan pernah mengarang data transaksi, saldo, tagihan, atau harga BTC.',
     ].join('\n');
   }
@@ -169,6 +174,8 @@ export class AssistantService {
       timeZone: this.timeZone,
       ttsModel: this.ttsModel,
       ttsVoice: this.ttsVoice,
+      threadsClient: this.threadsClient,
+      threadsAutoLinkMinViews: this.threadsAutoLinkMinViews,
     };
 
     for (let i = 0; i < maxIterations; i++) {

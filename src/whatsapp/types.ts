@@ -57,6 +57,14 @@ export interface GowaMessagePayload {
   revoked_chat?: string;
   // Poll creation / vote fields (event = "message")
   poll?: GowaPollPayload;
+  // Experimental interactive button / list reply fields (event = "message")
+  kind?: string;
+  selected_id?: string;
+  selection?: {
+    kind?: string;
+    selected_id?: string;
+    text?: string;
+  };
 }
 
 export interface SendMessageRequest {
@@ -88,6 +96,42 @@ export interface SendPollRequest {
   question: string;
   options: string[];
   max_answer?: number;
+}
+
+export type InteractiveButton =
+  | {
+      name: 'quick_reply';
+      params: { display_text: string; id: string };
+    }
+  | {
+      name: 'cta_url';
+      params: { display_text: string; url: string };
+    }
+  | {
+      name: 'cta_copy';
+      params: { display_text: string; copy_code: string };
+    }
+  | {
+      name: 'cta_call';
+      params: { display_text: string; phone_number: string };
+    }
+  | {
+      name: 'single_select';
+      params: {
+        title: string;
+        sections: Array<{
+          title: string;
+          rows: Array<{ id: string; title: string; description?: string }>;
+        }>;
+      };
+    };
+
+export interface SendInteractiveRequest {
+  phone: string;
+  header?: string;
+  body: string;
+  footer?: string;
+  buttons: InteractiveButton[];
 }
 
 export interface SendAudioRequest {

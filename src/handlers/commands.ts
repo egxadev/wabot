@@ -55,6 +55,25 @@ import {
   sendResetApprovalPoll,
   sendStylePickerPoll,
 } from './polls.js';
+import {
+  addAffiliateProduct,
+  deleteAffiliateProduct,
+  getThreadPostById,
+  listAffiliateProducts,
+  listThreadPosts,
+  markThreadPostRejected,
+} from '../db/threads.js';
+import {
+  approveAndPublishDraft,
+  formatAffiliateProductsList,
+  formatPublishedThreadsSummary,
+  generateAndStoreCuratedDraft,
+  reviseAndStoreDraft,
+  sendDraftReviewInteractive,
+  sendPostInsightsInteractive,
+  sendThreadsHubInteractive,
+  ThreadsClient,
+} from '../services/threads.js';
 import type { GowaClient } from '../whatsapp/client.js';
 
 interface CommandContext {
@@ -66,6 +85,9 @@ interface CommandContext {
   ttsVoice?: string;
   timeZone: string;
   billReminderHour: number;
+  threadsCuratorHour?: number;
+  threadsAutoLinkMinViews?: number;
+  threadsClient?: ThreadsClient;
   chatId: string;
   isGroup: boolean;
   senderJid: string;
@@ -100,10 +122,12 @@ const HELP_TEXT = [
   '• `/ingatkan [hapus <id>]` — Daftar / hapus pengingat dinamis',
   '• `/kontak <nama>` — Cari kontak WhatsApp (khusus personal)',
   '• `/jadwalpesan [hapus <id>]` — Pesan keluar terjadwal (khusus personal)',
+  '• `/affiliate [tambah Nama | Niche | URL | Info | hapus <id>]` — Katalog produk affiliate',
+  '• `/threads [buat [topik] | draft | insights [id]]` — Kurator Threads & review interaktif',
   '• `/alert [BTC diatas|dibawah <usd> | hapus <id>]` — Price alert crypto',
   '• `/memori [hapus <key>]` — Lihat / hapus memori & budget tersimpan',
-  '• `/subscribe <btc|report|tagihan|all>` — Aktifkan jadwal otomatis',
-  '• `/unsubscribe <btc|report|tagihan|all>` — Matikan jadwal otomatis',
+  '• `/subscribe <btc|report|tagihan|threads|all>` — Aktifkan jadwal otomatis',
+  '• `/unsubscribe <btc|report|tagihan|threads|all>` — Matikan jadwal otomatis',
   '• `/status` — Lihat status langganan chat ini',
   '',
   '*Fitur Multimodal & Chat Natural:*',
@@ -138,6 +162,10 @@ function parseFeatureArg(raw: string | undefined): SubscriptionFeature | 'all' |
     case 'bills':
     case 'bill_reminder':
       return 'bill_reminder';
+    case 'threads':
+    case 'curator':
+    case 'kurator':
+      return 'threads';
     case 'all':
     case 'semua':
       return 'all';
@@ -490,9 +518,10 @@ export async function handleCommand(ctx: CommandContext): Promise<string | null>
       const enabled = cmd === '/subscribe';
       const feature = parseFeatureArg(args[0]);
       if (!feature) {
-        return `Format salah. Gunakan:\n\`${cmd} <btc|report|tagihan|all>\``;
+        return `Format salah. Gunakan:\n\`${cmd} <btc|report|tagihan|threads|all>\``;
       }
       const sub = setSubscription(ctx.db, ctx.chatId, feature, enabled);
+      const curatorHour = String(ctx.threadsCuratorHour ?? 10).padStart(2, '0');
       return [
         `✅ Langganan diperbarui (${enabled ? 'AKTIF' : 'NONAKTIF'}).`,
         '',
@@ -500,11 +529,13 @@ export async function handleCommand(ctx: CommandContext): Promise<string | null>
         `• Analisa BTC (tiap 3 jam): ${sub.btc_enabled ? '✅ Aktif' : '❌ Nonaktif'}`,
         `• Laporan Keuangan (23:00): ${sub.finance_report_enabled ? '✅ Aktif' : '❌ Nonaktif'}`,
         `• Pengingat Tagihan (${String(ctx.billReminderHour).padStart(2, '0')}:00): ${sub.bill_reminder_enabled ? '✅ Aktif' : '❌ Nonaktif'}`,
+        `• Auto-Curator Threads (${curatorHour}:00): ${sub.threads_curator_enabled ? '✅ Aktif' : '❌ Nonaktif'}`,
       ].join('\n');
     }
 
     case '/status': {
       const sub = getSubscription(ctx.db, ctx.chatId);
+      const curatorHour = String(ctx.threadsCuratorHour ?? 10).padStart(2, '0');
       return [
         '*ℹ️ Status Asisten Chat Ini*',
         `• Chat ID: \`${ctx.chatId}\``,
@@ -515,6 +546,195 @@ export async function handleCommand(ctx: CommandContext): Promise<string | null>
         `• Analisa BTC (tiap 3 jam): ${sub.btc_enabled ? '✅ Aktif' : '❌ Nonaktif'}`,
         `• Laporan Keuangan (23:00): ${sub.finance_report_enabled ? '✅ Aktif' : '❌ Nonaktif'}`,
         `• Pengingat Tagihan (${String(ctx.billReminderHour).padStart(2, '0')}:00): ${sub.bill_reminder_enabled ? '✅ Aktif' : '❌ Nonaktif'}`,
+        `• Auto-Curator Threads (${curatorHour}:00): ${sub.threads_curator_enabled ? '✅ Aktif' : '❌ Nonaktif'}`,
+      ].join('\n');
+    }
+
+    case '/affiliate':
+    case '/produk': {
+      const subCmd = (args[0] ?? '').toLowerCase();
+      if (!subCmd || subCmd === 'list') {
+        return formatAffiliateProductsList(
+          listAffiliateProducts(ctx.db, ctx.chatId)
+        );
+      }
+      if (subCmd === 'hapus' || subCmd === 'delete') {
+        const id = Number.parseInt(args[1] ?? '', 10);
+        if (!Number.isInteger(id) || id <= 0) {
+          return 'Format: `/affiliate hapus <id>`\nLihat ID dengan `/affiliate`.';
+        }
+        const ok = deleteAffiliateProduct(ctx.db, ctx.chatId, id);
+        return ok
+          ? `✅ Produk affiliate #${id} dihapus.`
+          : `Produk affiliate #${id} tidak ditemukan.`;
+      }
+      if (subCmd === 'tambah' || subCmd === 'add') {
+        const rest = trimmed.replace(/^\/\S+\s+\S+\s*/i, '');
+        const parts = rest.split('|').map((s) => s.trim());
+        const [name, niche, affiliateUrl, sellingPoints] = parts;
+        if (
+          !name ||
+          !niche ||
+          !affiliateUrl ||
+          !/^https?:\/\//i.test(affiliateUrl) ||
+          !sellingPoints
+        ) {
+          return [
+            'Format salah. Gunakan:',
+            '`/affiliate tambah <Nama Produk> | <Niche> | <https://link-affiliate> | <Keunggulan/Harga>`',
+            '',
+            'Contoh:',
+            '`/affiliate tambah Lampu Monitor Baseus | Desk Setup | https://s.shopee.co.id/contoh | Anti silau layar, 3 warna lampu, harga 300 ribuan`',
+          ].join('\n');
+        }
+        const saved = addAffiliateProduct(ctx.db, {
+          chat_id: ctx.chatId,
+          name,
+          niche,
+          affiliate_url: affiliateUrl,
+          selling_points: sellingPoints,
+        });
+        return [
+          `✅ *Produk Affiliate #${saved.id} Tersimpan*`,
+          `• Nama: *${saved.name}* _(${saved.niche})_`,
+          `• Keunggulan: ${saved.selling_points}`,
+          `• Link: ${saved.affiliate_url}`,
+          '',
+          '_Ketik `/threads buat` untuk langsung membuat draf utas kurasinya._',
+        ].join('\n');
+      }
+      return 'Sub-perintah tidak dikenal. Gunakan `/affiliate`, `/affiliate tambah ...`, atau `/affiliate hapus <id>`.';
+    }
+
+    case '/threads':
+    case '/kurasi': {
+      const subCmd = (args[0] ?? '').toLowerCase();
+      const threads =
+        ctx.threadsClient ??
+        new ThreadsClient({ userId: '', accessToken: '' });
+
+      if (!subCmd || subCmd === 'menu') {
+        await sendThreadsHubInteractive(
+          { db: ctx.db, gowa: ctx.gowa },
+          ctx.chatId
+        );
+        return '';
+      }
+
+      if (subCmd === 'buat' || subCmd === 'create' || subCmd === 'curate') {
+        const topic = args.slice(1).join(' ').trim() || undefined;
+        const draft = await generateAndStoreCuratedDraft(
+          {
+            db: ctx.db,
+            ai: ctx.ai,
+            model: ctx.model,
+            timeZone: ctx.timeZone,
+            autoLinkMinViews: ctx.threadsAutoLinkMinViews ?? 100,
+          },
+          { chatId: ctx.chatId, topic }
+        );
+        await sendDraftReviewInteractive(
+          { db: ctx.db, gowa: ctx.gowa },
+          ctx.chatId,
+          draft
+        );
+        return '';
+      }
+
+      if (subCmd === 'draft' || subCmd === 'review') {
+        const explicitId = args[1] ? Number.parseInt(args[1], 10) : undefined;
+        const draft =
+          explicitId && Number.isInteger(explicitId)
+            ? getThreadPostById(ctx.db, ctx.chatId, explicitId)
+            : listThreadPosts(ctx.db, ctx.chatId, {
+                status: 'draft',
+                limit: 1,
+              })[0];
+        if (!draft || draft.status !== 'draft') {
+          return 'Belum ada draf Threads yang menunggu review. Buat baru dengan `/threads buat [topik]`.';
+        }
+        await sendDraftReviewInteractive(
+          { db: ctx.db, gowa: ctx.gowa },
+          ctx.chatId,
+          draft
+        );
+        return '';
+      }
+
+      if (subCmd === 'approve' || subCmd === 'publish') {
+        const id = Number.parseInt(args[1] ?? '', 10);
+        if (!Number.isInteger(id) || id <= 0) {
+          return 'Format: `/threads approve <id> [now]`';
+        }
+        const immediate = (args[2] ?? '').toLowerCase() === 'now';
+        await approveAndPublishDraft(
+          { db: ctx.db, gowa: ctx.gowa, threads },
+          {
+            chatId: ctx.chatId,
+            draftId: id,
+            immediateAffiliateLink: immediate,
+          }
+        );
+        return '';
+      }
+
+      if (subCmd === 'revisi' || subCmd === 'revise') {
+        const id = Number.parseInt(args[1] ?? '', 10);
+        const instruction = args.slice(2).join(' ').trim();
+        if (!Number.isInteger(id) || id <= 0 || !instruction) {
+          return 'Format: `/threads revisi <id> <instruksi revisi>`';
+        }
+        const revised = await reviseAndStoreDraft(
+          { db: ctx.db, ai: ctx.ai, model: ctx.model },
+          { chatId: ctx.chatId, draftId: id, instruction }
+        );
+        await sendDraftReviewInteractive(
+          { db: ctx.db, gowa: ctx.gowa },
+          ctx.chatId,
+          revised,
+          `✏️ Hasil Revisi Draft #${revised.id}`
+        );
+        return '';
+      }
+
+      if (subCmd === 'reject' || subCmd === 'tolak') {
+        const id = Number.parseInt(args[1] ?? '', 10);
+        if (!Number.isInteger(id) || id <= 0) {
+          return 'Format: `/threads reject <id>`';
+        }
+        const ok = markThreadPostRejected(ctx.db, ctx.chatId, id);
+        return ok
+          ? `❌ Draft Threads #${id} ditolak dan dibatalkan.`
+          : `Draft #${id} tidak ditemukan atau sudah diproses.`;
+      }
+
+      if (subCmd === 'insights' || subCmd === 'stats') {
+        const id = args[1] ? Number.parseInt(args[1], 10) : undefined;
+        await sendPostInsightsInteractive(
+          { db: ctx.db, gowa: ctx.gowa, threads },
+          ctx.chatId,
+          id && Number.isInteger(id) ? id : undefined
+        );
+        return '';
+      }
+
+      if (subCmd === 'list' || subCmd === 'tayang') {
+        const posts = listThreadPosts(ctx.db, ctx.chatId, {
+          status: 'published',
+          limit: 8,
+        });
+        return formatPublishedThreadsSummary(posts);
+      }
+
+      return [
+        'Format perintah Threads:',
+        '• `/threads` — Buka menu interaktif Threads',
+        '• `/threads buat [topik]` — Buat draf kurasi + kartu review interaktif',
+        '• `/threads draft [id]` — Tampilkan kartu review draf pending',
+        '• `/threads approve <id> [now]` — Publish draf ke Threads',
+        '• `/threads revisi <id> <instruksi>` — Revisi draf dengan AI',
+        '• `/threads reject <id>` — Tolak/batalkan draf',
+        '• `/threads insights [id]` — Cek views, likes, replies post tayang',
       ].join('\n');
     }
 
