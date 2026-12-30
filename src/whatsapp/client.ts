@@ -363,16 +363,19 @@ export class GowaClient {
   async sendInteractive(
     req: SendInteractiveRequest
   ): Promise<{ messageId?: string }> {
+    const normalizedPhone = req.phone
+      .trim()
+      .replace(/@s\.whatsapp\.net$/i, '');
     const payload: Record<string, unknown> = {
-      phone: req.phone,
+      phone: normalizedPhone,
       body: req.body.trim(),
       buttons: req.buttons,
     };
-    if (req.header?.trim()) {
-      payload.header = req.header.trim();
+    if (req.title?.trim()) {
+      payload.title = req.title.trim();
     }
     if (req.footer?.trim()) {
-      payload.footer = req.footer.trim().slice(0, 250);
+      payload.footer = req.footer.trim().slice(0, 200);
     }
 
     const res = await this.fetchImpl(`${this.baseUrl}/send/interactive`, {

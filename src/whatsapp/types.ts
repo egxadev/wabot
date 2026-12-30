@@ -128,7 +128,7 @@ export type InteractiveButton =
 
 export interface SendInteractiveRequest {
   phone: string;
-  header?: string;
+  title?: string;
   body: string;
   footer?: string;
   buttons: InteractiveButton[];

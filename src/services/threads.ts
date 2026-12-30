@@ -683,49 +683,28 @@ export async function sendDraftReviewInteractive(
   const product = draft.affiliate_product_id
     ? getAffiliateProductById(db, chatId, draft.affiliate_product_id)
     : undefined;
-  const body = formatDraftPreviewBody(draft, product);
+  const previewBody = formatDraftPreviewBody(draft, product);
+  const body = `*${headerLabel}*\n\n${previewBody}`;
 
-  const buttons: InteractiveButton[] = [];
-  if (draft.affiliate_reply_text && draft.auto_link_min_views > 0) {
-    buttons.push(
-      {
-        name: 'quick_reply',
-        params: {
-          display_text: `⏳ Approve (Auto ≥${draft.auto_link_min_views} views)`,
-          id: `threads:approve_auto:${draft.id}`,
-        },
-      },
-      {
-        name: 'quick_reply',
-        params: {
-          display_text: '🚀 Post + Link Sekarang',
-          id: `threads:approve_now:${draft.id}`,
-        },
-      }
-    );
-  } else {
-    buttons.push({
-      name: 'quick_reply',
-      params: {
-        display_text: '🚀 Approve & Publish',
-        id: `threads:approve_now:${draft.id}`,
-      },
-    });
-  }
+  const approveId =
+    draft.affiliate_reply_text && draft.auto_link_min_views > 0
+      ? `threads:approve_auto:${draft.id}`
+      : `threads:approve_now:${draft.id}`;
 
-  buttons.push(
+  // ponytail: max 3 quick_reply buttons (<=20 chars) without header object so WA mobile renders reliably
+  const buttons: InteractiveButton[] = [
     {
       name: 'quick_reply',
       params: {
-        display_text: '✏️ Revisi Draft',
-        id: `threads:revise:${draft.id}`,
+        display_text: '✅ Approve',
+        id: approveId,
       },
     },
     {
       name: 'quick_reply',
       params: {
-        display_text: '🔄 Buat Ulang',
-        id: `threads:regen:${draft.id}`,
+        display_text: '✏️ Revisi',
+        id: `threads:revise:${draft.id}`,
       },
     },
     {
@@ -734,12 +713,15 @@ export async function sendDraftReviewInteractive(
         display_text: '❌ Reject',
         id: `threads:reject:${draft.id}`,
       },
-    }
-  );
+    },
+  ];
+
+  const footer =
+    draft.affiliate_reply_text && draft.auto_link_min_views > 0
+      ? `Auto-link ≥${draft.auto_link_min_views} views | Langsung: /threads approve ${draft.id} now`
+      : 'Pilih aksi untuk draf Threads ini';
 
   const fallbackText = [
-    `*${headerLabel}*`,
-    '',
     body,
     '',
     `_Perintah manual:_ \`/threads approve ${draft.id}\` | \`/threads revisi ${draft.id} <catatan>\` | \`/threads reject ${draft.id}\``,
@@ -750,9 +732,8 @@ export async function sendDraftReviewInteractive(
     gowa,
     {
       phone: chatId,
-      header: headerLabel,
       body,
-      footer: 'Pilih aksi untuk draf Threads ini',
+      footer,
       buttons,
     },
     fallbackText
@@ -782,42 +763,38 @@ export async function sendThreadsHubInteractive(
     `• Jadwal Auto-Curator harian: ${sub.threads_curator_enabled ? '✅ Aktif' : '❌ Nonaktif'} (\`/subscribe threads\`)`,
   ].join('\n');
 
-  const sections: Array<{
-    title: string;
-    rows: Array<{ id: string; title: string; description?: string }>;
-  }> = [
+  // ponytail: use max 3 quick_reply buttons instead of single_select (single_select is dropped on non-WABA phones)
+  const buttons: InteractiveButton[] = [
     {
-      title: 'Aksi Kurator',
-      rows: [
-        {
-          id: 'threads:menu:curate',
-          title: '✨ Buat Draft Kurasi Baru',
-          description: 'Riset tren & susun utas dari katalog affiliate',
+      name: 'quick_reply',
+      params: {
+        display_text: '✨ Buat Draft',
+        id: 'threads:menu:curate',
+      },
+    },
+    drafts.length > 0
+      ? {
+          name: 'quick_reply',
+          params: {
+            display_text: `📝 Review #${drafts[0].id}`,
+            id: `threads:review:${drafts[0].id}`,
+          },
+        }
+      : {
+          name: 'quick_reply',
+          params: {
+            display_text: '📈 Post Tayang',
+            id: 'threads:menu:published',
+          },
         },
-        {
-          id: 'threads:menu:published',
-          title: '📈 Performa Post Tayang',
-          description: 'Lihat riwayat post & cek insights views/likes',
-        },
-        {
-          id: 'threads:menu:affiliates',
-          title: '📦 Katalog Produk Affiliate',
-          description: 'Lihat daftar produk & link affiliate tersimpan',
-        },
-      ],
+    {
+      name: 'quick_reply',
+      params: {
+        display_text: '📦 Affiliate',
+        id: 'threads:menu:affiliates',
+      },
     },
   ];
-
-  if (drafts.length > 0) {
-    sections.push({
-      title: 'Review Draft Pending',
-      rows: drafts.map((d) => ({
-        id: `threads:review:${d.id}`,
-        title: `Draft #${d.id} (${d.posts.length} utas)`,
-        description: d.topic.slice(0, 68),
-      })),
-    });
-  }
 
   const fallbackText = [
     body,
@@ -834,18 +811,9 @@ export async function sendThreadsHubInteractive(
     gowa,
     {
       phone: chatId,
-      header: 'Threads Curator Hub',
       body,
-      footer: 'Tap menu di bawah untuk memilih aksi',
-      buttons: [
-        {
-          name: 'single_select',
-          params: {
-            title: 'Buka Menu Threads',
-            sections,
-          },
-        },
-      ],
+      footer: 'Tap tombol di bawah',
+      buttons,
     },
     fallbackText
   );
@@ -908,6 +876,8 @@ export async function approveAndPublishDraft(
       : `• Link Affiliate: *Menunggu ≥ ${published.auto_link_min_views} views* _(otomatis dicek tiap 15 menit)_`;
 
   const bodyLines = [
+    `*✅ Tayang di Threads! (#${published.id})*`,
+    '',
     `*Topik:* ${published.topic}`,
     `• Jumlah utas tayang: *${chain.publishedIds.length} post*`,
     linkStatus,
@@ -917,44 +887,42 @@ export async function approveAndPublishDraft(
   }
   const body = bodyLines.join('\n');
 
-  const buttons: InteractiveButton[] = [];
-  if (published.permalink) {
-    buttons.push({
-      name: 'cta_url',
+  const buttons: InteractiveButton[] = [
+    {
+      name: 'quick_reply',
       params: {
-        display_text: '🔗 Lihat di Threads',
-        url: published.permalink,
+        display_text: '📊 Cek Insights',
+        id: `threads:insights:${published.id}`,
+      },
+    },
+  ];
+  if (published.affiliate_reply_text && !published.affiliate_reply_thread_id) {
+    buttons.push({
+      name: 'quick_reply',
+      params: {
+        display_text: '💬 Kirim Link',
+        id: `threads:post_link:${published.id}`,
       },
     });
   }
   buttons.push({
     name: 'quick_reply',
     params: {
-      display_text: '📊 Cek Insights',
-      id: `threads:insights:${published.id}`,
+      display_text: '✨ Buat Draft Lagi',
+      id: 'threads:menu:curate',
     },
   });
-  if (published.affiliate_reply_text && !published.affiliate_reply_thread_id) {
-    buttons.push({
-      name: 'quick_reply',
-      params: {
-        display_text: '💬 Kirim Link Sekarang',
-        id: `threads:post_link:${published.id}`,
-      },
-    });
-  }
 
   await sendInteractiveWithFallback(
     db,
     gowa,
     {
       phone: params.chatId,
-      header: `✅ Tayang di Threads! (#${published.id})`,
       body,
       footer: 'Threads Affiliate Curator',
       buttons,
     },
-    `✅ *Tayang di Threads! (#${published.id})*\n${body}`
+    body
   );
 
   return published;
@@ -991,32 +959,25 @@ export async function postPendingAffiliateLinkNow(
   });
   markThreadAffiliateReplyPosted(db, post.id, replyRes.id);
 
-  const buttons: InteractiveButton[] = [];
-  if (post.permalink) {
-    buttons.push({
-      name: 'cta_url',
+  const buttons: InteractiveButton[] = [
+    {
+      name: 'quick_reply',
       params: {
-        display_text: '🔗 Lihat di Threads',
-        url: post.permalink,
+        display_text: '📊 Cek Insights',
+        id: `threads:insights:${post.id}`,
       },
-    });
-  }
-  buttons.push({
-    name: 'quick_reply',
-    params: {
-      display_text: '📊 Cek Insights',
-      id: `threads:insights:${post.id}`,
     },
-  });
+  ];
 
-  const body = `💬 *Reply Affiliate Terkirim!* (#${post.id})\n\n${post.affiliate_reply_text}`;
+  const linkLine = post.permalink ? `\n\n🔗 ${post.permalink}` : '';
+  const body = `💬 *Reply Affiliate Terkirim!* (#${post.id})\n\n${post.affiliate_reply_text}${linkLine}`;
   await sendInteractiveWithFallback(
     db,
     gowa,
     {
       phone: chatId,
-      header: `💬 Link Affiliate Tayang (#${post.id})`,
       body,
+      footer: 'Threads Affiliate Curator',
       buttons,
     },
     body
@@ -1056,20 +1017,25 @@ export async function sendPostInsightsInteractive(
       ? '• Affiliate Reply: ✅ *Sudah tayang*'
       : `• Affiliate Reply: ⏳ *Menunggu ${metrics.views}/${target.auto_link_min_views} views*`;
 
-  const body = [
+  const bodyLines = [
+    `*📊 Insights Post #${target.id}*`,
     `*Topik:* ${target.topic}`,
     `• 👀 Views: *${metrics.views.toLocaleString('id-ID')}*`,
     `• ❤️ Likes: *${metrics.likes.toLocaleString('id-ID')}*`,
     `• 💬 Replies: *${metrics.replies.toLocaleString('id-ID')}*`,
     `• 🔁 Reposts: *${metrics.reposts.toLocaleString('id-ID')}*`,
     linkLine,
-  ].join('\n');
+  ];
+  if (target.permalink) {
+    bodyLines.push(`• Link: ${target.permalink}`);
+  }
+  const body = bodyLines.join('\n');
 
   const buttons: InteractiveButton[] = [
     {
       name: 'quick_reply',
       params: {
-        display_text: '🔄 Refresh Insights',
+        display_text: '🔄 Refresh',
         id: `threads:insights:${target.id}`,
       },
     },
@@ -1078,17 +1044,8 @@ export async function sendPostInsightsInteractive(
     buttons.push({
       name: 'quick_reply',
       params: {
-        display_text: '💬 Kirim Link Sekarang',
+        display_text: '💬 Kirim Link',
         id: `threads:post_link:${target.id}`,
-      },
-    });
-  }
-  if (target.permalink) {
-    buttons.push({
-      name: 'cta_url',
-      params: {
-        display_text: '🔗 Lihat di Threads',
-        url: target.permalink,
       },
     });
   }
@@ -1098,11 +1055,11 @@ export async function sendPostInsightsInteractive(
     gowa,
     {
       phone: chatId,
-      header: `📊 Insights Post #${target.id}`,
       body,
+      footer: 'Threads Affiliate Curator',
       buttons,
     },
-    `*📊 Insights Post #${target.id}*\n${body}`
+    body
   );
 }
 
@@ -1360,41 +1317,38 @@ export async function runAutoLinkInsightsTick(deps: {
         markThreadAffiliateReplyPosted(db, post.id, replyRes.id);
         autoLinked += 1;
 
-        const buttons: InteractiveButton[] = [];
-        if (post.permalink) {
-          buttons.push({
-            name: 'cta_url',
+        const buttons: InteractiveButton[] = [
+          {
+            name: 'quick_reply',
             params: {
-              display_text: '🔗 Lihat di Threads',
-              url: post.permalink,
+              display_text: '📊 Cek Insights',
+              id: `threads:insights:${post.id}`,
             },
-          });
-        }
-        buttons.push({
-          name: 'quick_reply',
-          params: {
-            display_text: '📊 Cek Insights',
-            id: `threads:insights:${post.id}`,
           },
-        });
+        ];
 
-        const body = [
+        const bodyLines = [
+          `*💬 Auto-Link Affiliate Tayang! (#${post.id})*`,
           `*Topik:* ${post.topic}`,
           `• Views saat ini: *${metrics.views.toLocaleString('id-ID')}* _(target ≥ ${post.auto_link_min_views})_`,
           `• Reply affiliate otomatis tayang:`,
           post.affiliate_reply_text,
-        ].join('\n');
+        ];
+        if (post.permalink) {
+          bodyLines.push(`• Link: ${post.permalink}`);
+        }
+        const body = bodyLines.join('\n');
 
         await sendInteractiveWithFallback(
           db,
           gowa,
           {
             phone: post.chat_id,
-            header: `💬 Auto-Link Affiliate Tayang! (#${post.id})`,
             body,
+            footer: 'Threads Affiliate Curator',
             buttons,
           },
-          `💬 *Auto-Link Affiliate Tayang! (#${post.id})*\n${body}`
+          body
         );
       }
     } catch (err) {

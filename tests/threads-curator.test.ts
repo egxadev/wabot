@@ -335,15 +335,14 @@ describe('Threads Niche Curator & Affiliate Media Network + GOWA /send/interacti
       c.url.endsWith('/send/interactive')
     );
     expect(reviewCardCall).toBeDefined();
+    expect(reviewCardCall?.body.header).toBeUndefined();
     const reviewButtons = reviewCardCall?.body.buttons as Array<{
       name: string;
       params: Record<string, string>;
     }>;
     expect(reviewButtons.map((b) => b.params.id)).toEqual([
       'threads:approve_auto:1',
-      'threads:approve_now:1',
       'threads:revise:1',
-      'threads:regen:1',
       'threads:reject:1',
     ]);
 
@@ -420,15 +419,19 @@ describe('Threads Niche Curator & Affiliate Media Network + GOWA /send/interacti
     expect(createCalls[0].body.reply_to_id).toBeUndefined();
     expect(createCalls[1].body.reply_to_id).toBe('TH-PUB-1');
 
-    // Published confirmation card sent via /send/interactive with cta_url + insights + post_link
+    // Published confirmation card sent via /send/interactive using pure quick_reply schema
     const pubCard = gowaCalls
       .filter((c) => c.url.endsWith('/send/interactive'))
       .pop();
+    expect(pubCard?.body.phone).toBe('628999111222');
+    expect(String(pubCard?.body.body)).toContain(
+      'https://www.threads.net/@deskcurator/post/ABC123'
+    );
     const pubButtons = pubCard?.body.buttons as Array<{
       name: string;
       params: Record<string, string>;
     }>;
-    expect(pubButtons.some((b) => b.name === 'cta_url')).toBe(true);
+    expect(pubButtons.every((b) => b.name === 'quick_reply')).toBe(true);
     expect(pubButtons.some((b) => b.params.id === 'threads:insights:1')).toBe(
       true
     );
