@@ -608,134 +608,142 @@ export async function handleCommand(ctx: CommandContext): Promise<string | null>
 
     case '/threads':
     case '/kurasi': {
-      const subCmd = (args[0] ?? '').toLowerCase();
-      const threads =
-        ctx.threadsClient ??
-        new ThreadsClient({ userId: '', accessToken: '' });
+      try {
+        const subCmd = (args[0] ?? '').toLowerCase();
+        const threads =
+          ctx.threadsClient ??
+          new ThreadsClient({ userId: '', accessToken: '' });
 
-      if (!subCmd || subCmd === 'menu') {
-        await sendThreadsHubInteractive(
-          { db: ctx.db, gowa: ctx.gowa },
-          ctx.chatId
-        );
-        return '';
-      }
-
-      if (subCmd === 'buat' || subCmd === 'create' || subCmd === 'curate') {
-        const topic = args.slice(1).join(' ').trim() || undefined;
-        const draft = await generateAndStoreCuratedDraft(
-          {
-            db: ctx.db,
-            ai: ctx.ai,
-            model: ctx.model,
-            timeZone: ctx.timeZone,
-            autoLinkMinViews: ctx.threadsAutoLinkMinViews ?? 100,
-          },
-          { chatId: ctx.chatId, topic }
-        );
-        await sendDraftReviewInteractive(
-          { db: ctx.db, gowa: ctx.gowa },
-          ctx.chatId,
-          draft
-        );
-        return '';
-      }
-
-      if (subCmd === 'draft' || subCmd === 'review') {
-        const explicitId = args[1] ? Number.parseInt(args[1], 10) : undefined;
-        const draft =
-          explicitId && Number.isInteger(explicitId)
-            ? getThreadPostById(ctx.db, ctx.chatId, explicitId)
-            : listThreadPosts(ctx.db, ctx.chatId, {
-                status: 'draft',
-                limit: 1,
-              })[0];
-        if (!draft || draft.status !== 'draft') {
-          return 'Belum ada draf Threads yang menunggu review. Buat baru dengan `/threads buat [topik]`.';
+        if (!subCmd || subCmd === 'menu') {
+          await sendThreadsHubInteractive(
+            { db: ctx.db, gowa: ctx.gowa },
+            ctx.chatId
+          );
+          return '';
         }
-        await sendDraftReviewInteractive(
-          { db: ctx.db, gowa: ctx.gowa },
-          ctx.chatId,
-          draft
-        );
-        return '';
-      }
 
-      if (subCmd === 'approve' || subCmd === 'publish') {
-        const id = Number.parseInt(args[1] ?? '', 10);
-        if (!Number.isInteger(id) || id <= 0) {
-          return 'Format: `/threads approve <id> [now]`';
+        if (subCmd === 'buat' || subCmd === 'create' || subCmd === 'curate') {
+          const topic = args.slice(1).join(' ').trim() || undefined;
+          const draft = await generateAndStoreCuratedDraft(
+            {
+              db: ctx.db,
+              ai: ctx.ai,
+              model: ctx.model,
+              timeZone: ctx.timeZone,
+              autoLinkMinViews: ctx.threadsAutoLinkMinViews ?? 100,
+            },
+            { chatId: ctx.chatId, topic }
+          );
+          await sendDraftReviewInteractive(
+            { db: ctx.db, gowa: ctx.gowa },
+            ctx.chatId,
+            draft
+          );
+          return '';
         }
-        const immediate = (args[2] ?? '').toLowerCase() === 'now';
-        await approveAndPublishDraft(
-          { db: ctx.db, gowa: ctx.gowa, threads },
-          {
-            chatId: ctx.chatId,
-            draftId: id,
-            immediateAffiliateLink: immediate,
+
+        if (subCmd === 'draft' || subCmd === 'review') {
+          const explicitId = args[1] ? Number.parseInt(args[1], 10) : undefined;
+          const draft =
+            explicitId && Number.isInteger(explicitId)
+              ? getThreadPostById(ctx.db, ctx.chatId, explicitId)
+              : listThreadPosts(ctx.db, ctx.chatId, {
+                  status: 'draft',
+                  limit: 1,
+                })[0];
+          if (!draft || draft.status !== 'draft') {
+            return 'Belum ada draf Threads yang menunggu review. Buat baru dengan `/threads buat [topik]`.';
           }
-        );
-        return '';
-      }
-
-      if (subCmd === 'revisi' || subCmd === 'revise') {
-        const id = Number.parseInt(args[1] ?? '', 10);
-        const instruction = args.slice(2).join(' ').trim();
-        if (!Number.isInteger(id) || id <= 0 || !instruction) {
-          return 'Format: `/threads revisi <id> <instruksi revisi>`';
+          await sendDraftReviewInteractive(
+            { db: ctx.db, gowa: ctx.gowa },
+            ctx.chatId,
+            draft
+          );
+          return '';
         }
-        const revised = await reviseAndStoreDraft(
-          { db: ctx.db, ai: ctx.ai, model: ctx.model },
-          { chatId: ctx.chatId, draftId: id, instruction }
-        );
-        await sendDraftReviewInteractive(
-          { db: ctx.db, gowa: ctx.gowa },
-          ctx.chatId,
-          revised,
-          `✏️ Hasil Revisi Draft #${revised.id}`
-        );
-        return '';
-      }
 
-      if (subCmd === 'reject' || subCmd === 'tolak') {
-        const id = Number.parseInt(args[1] ?? '', 10);
-        if (!Number.isInteger(id) || id <= 0) {
-          return 'Format: `/threads reject <id>`';
+        if (subCmd === 'approve' || subCmd === 'publish') {
+          const id = Number.parseInt(args[1] ?? '', 10);
+          if (!Number.isInteger(id) || id <= 0) {
+            return 'Format: `/threads approve <id> [now]`';
+          }
+          const immediate = (args[2] ?? '').toLowerCase() === 'now';
+          await approveAndPublishDraft(
+            { db: ctx.db, gowa: ctx.gowa, threads },
+            {
+              chatId: ctx.chatId,
+              draftId: id,
+              immediateAffiliateLink: immediate,
+            }
+          );
+          return '';
         }
-        const ok = markThreadPostRejected(ctx.db, ctx.chatId, id);
-        return ok
-          ? `❌ Draft Threads #${id} ditolak dan dibatalkan.`
-          : `Draft #${id} tidak ditemukan atau sudah diproses.`;
-      }
 
-      if (subCmd === 'insights' || subCmd === 'stats') {
-        const id = args[1] ? Number.parseInt(args[1], 10) : undefined;
-        await sendPostInsightsInteractive(
-          { db: ctx.db, gowa: ctx.gowa, threads },
-          ctx.chatId,
-          id && Number.isInteger(id) ? id : undefined
-        );
-        return '';
-      }
+        if (subCmd === 'revisi' || subCmd === 'revise') {
+          const id = Number.parseInt(args[1] ?? '', 10);
+          const instruction = args.slice(2).join(' ').trim();
+          if (!Number.isInteger(id) || id <= 0 || !instruction) {
+            return 'Format: `/threads revisi <id> <instruksi revisi>`';
+          }
+          const revised = await reviseAndStoreDraft(
+            { db: ctx.db, ai: ctx.ai, model: ctx.model },
+            { chatId: ctx.chatId, draftId: id, instruction }
+          );
+          await sendDraftReviewInteractive(
+            { db: ctx.db, gowa: ctx.gowa },
+            ctx.chatId,
+            revised,
+            `✏️ Hasil Revisi Draft #${revised.id}`
+          );
+          return '';
+        }
 
-      if (subCmd === 'list' || subCmd === 'tayang') {
-        const posts = listThreadPosts(ctx.db, ctx.chatId, {
-          status: 'published',
-          limit: 8,
-        });
-        return formatPublishedThreadsSummary(posts);
-      }
+        if (subCmd === 'reject' || subCmd === 'tolak') {
+          const id = Number.parseInt(args[1] ?? '', 10);
+          if (!Number.isInteger(id) || id <= 0) {
+            return 'Format: `/threads reject <id>`';
+          }
+          const ok = markThreadPostRejected(ctx.db, ctx.chatId, id);
+          return ok
+            ? `❌ Draft Threads #${id} ditolak dan dibatalkan.`
+            : `Draft #${id} tidak ditemukan atau sudah diproses.`;
+        }
 
-      return [
-        'Format perintah Threads:',
-        '• `/threads` — Buka menu interaktif Threads',
-        '• `/threads buat [topik]` — Buat draf kurasi + kartu review interaktif',
-        '• `/threads draft [id]` — Tampilkan kartu review draf pending',
-        '• `/threads approve <id> [now]` — Publish draf ke Threads',
-        '• `/threads revisi <id> <instruksi>` — Revisi draf dengan AI',
-        '• `/threads reject <id>` — Tolak/batalkan draf',
-        '• `/threads insights [id]` — Cek views, likes, replies post tayang',
-      ].join('\n');
+        if (subCmd === 'insights' || subCmd === 'stats') {
+          const id = args[1] ? Number.parseInt(args[1], 10) : undefined;
+          await sendPostInsightsInteractive(
+            { db: ctx.db, gowa: ctx.gowa, threads },
+            ctx.chatId,
+            id && Number.isInteger(id) ? id : undefined
+          );
+          return '';
+        }
+
+        if (subCmd === 'list' || subCmd === 'tayang') {
+          const posts = listThreadPosts(ctx.db, ctx.chatId, {
+            status: 'published',
+            limit: 8,
+          });
+          return formatPublishedThreadsSummary(posts);
+        }
+
+        return [
+          'Format perintah Threads:',
+          '• `/threads` — Buka menu interaktif Threads',
+          '• `/threads buat [topik]` — Buat draf kurasi + kartu review interaktif',
+          '• `/threads draft [id]` — Tampilkan kartu review draf pending',
+          '• `/threads approve <id> [now]` — Publish draf ke Threads',
+          '• `/threads revisi <id> <instruksi>` — Revisi draf dengan AI',
+          '• `/threads reject <id>` — Tolak/batalkan draf',
+          '• `/threads insights [id]` — Cek views, likes, replies post tayang',
+        ].join('\n');
+      } catch (err) {
+        console.error('[commands:threads] Error:', err);
+        const rawMsg =
+          err instanceof Error ? err.message : 'Terjadi kesalahan internal.';
+        const safeMsg = rawMsg.slice(0, 280);
+        return `⚠️ *Gagal menjalankan perintah Threads:*\n${safeMsg}`;
+      }
     }
 
     default:

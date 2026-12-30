@@ -402,7 +402,7 @@ export async function generateAndStoreCuratedDraft(
     products.length > 0
       ? products.map(
           (p) =>
-            `- ID=${p.id} | Nama="${p.name}" | Niche="${p.niche}" | URL=${p.affiliate_url} | Keunggulan: ${p.selling_points}`
+            `- ID=${p.id} | Nama="${p.name}" | Niche="${p.niche}" | Keunggulan: ${p.selling_points}`
         )
       : ['(Belum ada katalog produk affiliate tersimpan)'];
 
@@ -438,7 +438,7 @@ export async function generateAndStoreCuratedDraft(
     '1. Utas utama (posts[0]) adalah HOOK kuat + insight/listicle/komparasi jujur TANPA link keluar sama sekali (agar reach tidak ditahan algoritma).',
     '2. Utas lanjutan (posts[1..2], total 2-3 utas) berisi poin kurasi padat, objektif, dan tidak terdengar seperti iklan kaku.',
     '3. Setiap item di "posts" WAJIB <= 450 karakter.',
-    '4. Jika produk affiliate cocok, tulis "affiliate_reply" terpisah (<= 420 karakter) yang menyertakan URL affiliate persis dari katalog secara kasual & jujur (bukan hard-selling). Jika tidak ada produk yang cocok, isi null.',
+    '4. Jika produk affiliate cocok, tulis "affiliate_reply" terpisah (<= 350 karakter) berupa kalimat pengantar CTA yang kasual & jujur (TANPA mengarang URL; sistem akan menempelkan URL affiliate asli secara otomatis). Jika tidak ada produk yang cocok, isi null.',
     '',
     topicInstruction,
     '',
@@ -447,26 +447,46 @@ export async function generateAndStoreCuratedDraft(
     ...performanceHint,
     ...memoryHint,
     '',
-    'Balas HANYA dalam blok JSON valid dengan skema berikut:',
-    '```json',
+    'Balas HANYA dalam JSON valid dengan skema berikut:',
     '{',
     '  "topic": "Judul singkat topik",',
     '  "posts": ["Utas 1 (hook + value tanpa URL)", "Utas 2 (isi kurasi tanpa URL)"],',
     '  "selected_product_id": 1,',
-    '  "affiliate_reply": "Teks CTA balasan + URL affiliate atau null"',
+    '  "affiliate_reply": "Teks pengantar CTA balasan atau null"',
     '}',
-    '```',
   ].join('\n');
 
-  const response = await ai.models.generateContent({
-    model,
-    contents: prompt,
-    config: {
-      tools: [{ googleSearch: {} }],
-    },
-  });
+  let rawText = '';
+  const wantWebSearch = Boolean(params.topic?.trim());
+  if (wantWebSearch) {
+    try {
+      const grounded = await ai.models.generateContent({
+        model,
+        contents: prompt,
+        config: {
+          tools: [{ googleSearch: {} }],
+        },
+      });
+      rawText = grounded.text?.trim() ?? '';
+    } catch (err) {
+      console.warn(
+        '[threads] googleSearch grounding failed, falling back to standard JSON generation:',
+        err
+      );
+    }
+  }
 
-  const rawText = response.text?.trim() ?? '';
+  if (!rawText) {
+    const fallbackRes = await ai.models.generateContent({
+      model,
+      contents: prompt,
+      config: {
+        responseMimeType: 'application/json',
+      },
+    });
+    rawText = fallbackRes.text?.trim() ?? '';
+  }
+
   const parsed = extractJsonObject(rawText);
 
   let chosenProduct = targetProduct;
@@ -568,6 +588,9 @@ export async function reviseAndStoreDraft(
   const response = await ai.models.generateContent({
     model,
     contents: prompt,
+    config: {
+      responseMimeType: 'application/json',
+    },
   });
 
   const parsed = extractJsonObject(response.text?.trim() ?? '');

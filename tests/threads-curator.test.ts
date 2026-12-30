@@ -521,5 +521,32 @@ describe('Threads Niche Curator & Affiliate Media Network + GOWA /send/interacti
     });
     await waitForIdle();
     expect(getThreadPostById(db, chatId, 1)?.status).toBe('rejected');
+
+    // When custom topic triggers googleSearch and googleSearch throws 429 quota error, it falls back cleanly
+    vi.mocked(fakeAi.models.generateContent)
+      .mockRejectedValueOnce(new Error('429 RESOURCE_EXHAUSTED: Search Grounding quota'))
+      .mockResolvedValueOnce({
+        functionCalls: [],
+        text: JSON.stringify({
+          topic: 'Tips Meja Kerja Minimalis',
+          posts: ['Meja rapi bikin fokus naik.', 'Kurangi kabel berantakan di meja.'],
+          selected_product_id: null,
+          affiliate_reply: null,
+        }),
+      } as never);
+
+    await postWebhook({
+      event: 'message',
+      timestamp: 2002,
+      payload: {
+        id: 'MSG-CURATE-FALLBACK',
+        chat_id: chatId,
+        from: chatId,
+        is_from_me: false,
+        body: '/threads buat tips meja kerja minimalis',
+      },
+    });
+    await waitForIdle();
+    expect(getThreadPostById(db, chatId, 2)?.topic).toBe('Tips Meja Kerja Minimalis');
   });
 });
