@@ -112,7 +112,7 @@ export class ThreadsClient {
 
   constructor(options: ThreadsClientOptions) {
     this.userId = options.userId.trim();
-    this.accessToken = options.accessToken.trim();
+    this.accessToken = options.accessToken.trim().replace(/^Bearer\s+/i, '');
     this.baseUrl = (options.baseUrl ?? 'https://graph.threads.net/v1.0').replace(
       /\/+$/,
       ''
