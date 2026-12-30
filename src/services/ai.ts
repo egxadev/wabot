@@ -36,7 +36,8 @@ export class AssistantService {
     private readonly ttsModel = 'gemini-2.5-flash-preview-tts',
     private readonly ttsVoice = 'Kore',
     private readonly threadsClient?: ThreadsClient,
-    private readonly threadsAutoLinkMinViews = 100
+    private readonly threadsAutoLinkMinViews = 50,
+    private readonly threadsAutoLinkMaxWaitMinutes = 30
   ) {}
 
   private buildSystemInstruction(ctx: AssistantContext): string {
@@ -176,6 +177,7 @@ export class AssistantService {
       ttsVoice: this.ttsVoice,
       threadsClient: this.threadsClient,
       threadsAutoLinkMinViews: this.threadsAutoLinkMinViews,
+      threadsAutoLinkMaxWaitMinutes: this.threadsAutoLinkMaxWaitMinutes,
     };
 
     for (let i = 0; i < maxIterations; i++) {

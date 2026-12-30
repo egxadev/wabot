@@ -56,6 +56,7 @@ import {
   listThreadPosts,
 } from '../db/threads.js';
 import {
+  generateAndAutoPublish,
   generateAndStoreCuratedDraft,
   sendDraftReviewInteractive,
   sendPostInsightsInteractive,
@@ -633,7 +634,7 @@ export const TOOL_DECLARATIONS: FunctionDeclaration[] = [
         },
         niche: {
           type: 'string',
-          description: 'Kategori/niche, misal: Desk Setup, AI Tools, Gadget, Skincare.',
+          description: 'Opsional kategori singkat (default Shopee).',
         },
         affiliate_url: {
           type: 'string',
@@ -644,7 +645,7 @@ export const TOOL_DECLARATIONS: FunctionDeclaration[] = [
           description: 'Ringkasan keunggulan, manfaat utama, atau kisaran harga produk.',
         },
       },
-      required: ['name', 'niche', 'affiliate_url', 'selling_points'],
+      required: ['name', 'affiliate_url', 'selling_points'],
     },
   },
   {
@@ -669,18 +670,22 @@ export const TOOL_DECLARATIONS: FunctionDeclaration[] = [
   {
     name: 'create_threads_draft',
     description:
-      'Riset dan buat draf utas kurasi Threads (lengkap dengan strategi reply link affiliate) lalu kirim kartu review interaktif (/send/interactive) ke WhatsApp untuk di-approve/revisi/reject user.',
+      'Buat konten Threads Shopee Affiliate. Set auto_publish=true jika user minta langsung diposting ke Threads sekarang tanpa review; default false (kirim kartu review interaktif ke WhatsApp).',
     parametersJsonSchema: {
       type: 'object',
       properties: {
         topic: {
           type: 'string',
           description:
-            'Opsional topik/sudut pandang utas yang diinginkan. Kosongkan jika ingin dipilihkan otomatis dari katalog produk affiliate.',
+            'Opsional topik/sudut pandang utas. Kosongkan agar otomatis memilih giliran stok produk Shopee.',
         },
         product_id: {
           type: 'number',
-          description: 'Opsional ID produk affiliate spesifik yang ingin diangkat.',
+          description: 'Opsional ID produk spesifik dari katalog.',
+        },
+        auto_publish: {
+          type: 'boolean',
+          description: 'True jika user eksplisit meminta langsung tayang/posting sekarang tanpa review.',
         },
       },
     },
@@ -711,6 +716,7 @@ interface ToolRuntimeDeps {
   ttsVoice?: string;
   threadsClient?: ThreadsClient;
   threadsAutoLinkMinViews?: number;
+  threadsAutoLinkMaxWaitMinutes?: number;
 }
 
 export async function executeAssistantTool(
@@ -1288,8 +1294,8 @@ export async function executeAssistantTool(
       }
       const product = addAffiliateProduct(db, {
         chat_id: ctx.chatId,
-        name: String(args.name ?? '').trim() || 'Produk Affiliate',
-        niche: String(args.niche ?? '').trim() || 'Umum',
+        name: String(args.name ?? '').trim() || 'Produk Shopee',
+        niche: String(args.niche ?? '').trim() || 'Shopee',
         affiliate_url: affiliateUrl,
         selling_points: String(args.selling_points ?? '').trim() || '-',
       });
@@ -1316,6 +1322,32 @@ export async function executeAssistantTool(
         typeof args.product_id === 'number' && Number.isInteger(args.product_id)
           ? args.product_id
           : undefined;
+      const autoPublish = Boolean(args.auto_publish);
+      const threads =
+        deps.threadsClient ?? new ThreadsClient({ userId: '', accessToken: '' });
+
+      if (autoPublish && threads.isConfigured()) {
+        const published = await generateAndAutoPublish({
+          db,
+          gowa,
+          ai,
+          threads,
+          model,
+          timeZone,
+          chatId: ctx.chatId,
+          topic,
+          autoLinkMinViews: deps.threadsAutoLinkMinViews ?? 50,
+          maxWaitMinutes: deps.threadsAutoLinkMaxWaitMinutes ?? 30,
+          headerPrefix: '🚀 Post Otomatis Tayang!',
+        });
+        return {
+          success: true,
+          published: true,
+          post_id: published.id,
+          permalink: published.permalink,
+          note: 'Post sudah langsung tayang ke Threads dan kartu konfirmasi sudah dikirim ke WhatsApp. Balas 1 kalimat singkat saja.',
+        };
+      }
 
       const draft = await generateAndStoreCuratedDraft(
         {
@@ -1323,7 +1355,7 @@ export async function executeAssistantTool(
           ai,
           model,
           timeZone,
-          autoLinkMinViews: deps.threadsAutoLinkMinViews ?? 100,
+          autoLinkMinViews: deps.threadsAutoLinkMinViews ?? 50,
         },
         { chatId: ctx.chatId, topic, productId }
       );
@@ -1339,7 +1371,7 @@ export async function executeAssistantTool(
         post_count: draft.posts.length,
         has_affiliate_reply: Boolean(draft.affiliate_reply_text),
         interactive_message_id: waId ?? null,
-        note: 'Kartu review interaktif sudah dikirim ke WhatsApp. Cukup beri jawaban 1 kalimat singkat meminta user menekan tombol Approve / Revisi / Reject pada kartu di atas (jangan tulis ulang seluruh isi utas).',
+        note: 'Kartu review interaktif sudah dikirim ke WhatsApp. Balas 1 kalimat singkat meminta user tap tombol Approve / Revisi / Reject (jangan tulis ulang isi utas).',
       };
     }
 

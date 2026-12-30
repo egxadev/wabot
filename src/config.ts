@@ -40,8 +40,10 @@ const envSchema = z.object({
     .url()
     .default('https://graph.threads.net/v1.0')
     .transform((v) => v.replace(/\/+$/, '')),
-  THREADS_AUTO_LINK_MIN_VIEWS: z.coerce.number().int().min(0).default(100),
-  THREADS_CURATOR_HOUR: z.coerce.number().int().min(0).max(23).default(10),
+  THREADS_AUTO_LINK_MIN_VIEWS: z.coerce.number().int().min(0).default(50),
+  THREADS_AUTO_LINK_MAX_WAIT_MINUTES: z.coerce.number().int().min(0).default(30),
+  THREADS_SCHEDULE_HOURS: z.string().default('8,13,20'),
+  THREADS_CURATOR_HOUR: z.coerce.number().int().min(0).max(23).optional(),
 });
 
 export interface AppConfig {
@@ -66,7 +68,8 @@ export interface AppConfig {
   threadsAccessToken?: string;
   threadsApiBaseUrl?: string;
   threadsAutoLinkMinViews?: number;
-  threadsCuratorHour?: number;
+  threadsAutoLinkMaxWaitMinutes?: number;
+  threadsScheduleHours?: number[];
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
@@ -74,6 +77,20 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   const allowedChats = parsed.ALLOWED_CHATS.split(',')
     .map((s) => s.trim())
     .filter(Boolean);
+
+  const rawSchedule =
+    parsed.THREADS_CURATOR_HOUR !== undefined &&
+    !env.THREADS_SCHEDULE_HOURS
+      ? String(parsed.THREADS_CURATOR_HOUR)
+      : parsed.THREADS_SCHEDULE_HOURS;
+  const threadsScheduleHours = Array.from(
+    new Set(
+      rawSchedule
+        .split(',')
+        .map((s) => Number.parseInt(s.trim(), 10))
+        .filter((n) => Number.isInteger(n) && n >= 0 && n <= 23)
+    )
+  ).sort((a, b) => a - b);
 
   return {
     port: parsed.PORT,
@@ -97,6 +114,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     threadsAccessToken: parsed.THREADS_ACCESS_TOKEN.trim(),
     threadsApiBaseUrl: parsed.THREADS_API_BASE_URL,
     threadsAutoLinkMinViews: parsed.THREADS_AUTO_LINK_MIN_VIEWS,
-    threadsCuratorHour: parsed.THREADS_CURATOR_HOUR,
+    threadsAutoLinkMaxWaitMinutes: parsed.THREADS_AUTO_LINK_MAX_WAIT_MINUTES,
+    threadsScheduleHours:
+      threadsScheduleHours.length > 0 ? threadsScheduleHours : [8, 13, 20],
   };
 }

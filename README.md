@@ -70,6 +70,11 @@ Dirancang ringan untuk berjalan stabil 24/7 di VPS maupun mini-server seperti **
 - **Daftar Anggota & Auto-`@mention` (`/anggota`):** Membaca daftar anggota grup dari GOWA sehingga AI dapat men-tag anggota (`@628...`) secara nyata saat pembagian tugas atau *split bill*.
 - **Sekretaris Pribadi (Khusus Personal Chat):** Cari nomor dari buku kontak WhatsApp (`/kontak`) dan kirim atau jadwalkan pesan ke orang lain (`/jadwalpesan`) dengan persetujuan Poll 1-tap.
 
+### 7. Shopee Affiliate → Threads Autopilot
+- **Zero-Command Paste Link / Screenshot Shopee:** Kirim teks *Share* atau *screenshot* produk beserta link `s.shopee.co.id/...` langsung ke chat untuk otomatis menyimpan stok produk & membuat kartu review interaktif (`POST /send/interactive`).
+- **Full Autopilot Multi-Jadwal (`/threads auto`):** Publikasi otomatis beberapa kali sehari (`THREADS_SCHEDULE_HOURS`, default `08:00, 13:00, 20:00`) dengan rotasi produk adil dan 5 variasi sudut pandang (*hook angle*) anti-spam.
+- **Hybrid Auto-Link Bebas Penalti Reach:** Utas utama tayang 100% tanpa link keluar, lalu komentar berisi link Shopee disematkan otomatis saat mencapai target `views` atau batas tunggu `30 menit`. Panduan lengkap tersedia di **[docs/threads-curator.md](docs/threads-curator.md)**.
+
 ---
 
 ## Prasyarat
@@ -154,8 +159,9 @@ Dirancang ringan untuk berjalan stabil 24/7 di VPS maupun mini-server seperti **
 | `BILL_REMINDER_HOUR` | Tidak | `9` | Jam mulai pengiriman pengingat tagihan harian (`0`–`23`). |
 | `THREADS_USER_ID` | Tidak | `""` | User ID akun Meta Threads untuk publikasi utas & pengecekan insights. |
 | `THREADS_ACCESS_TOKEN` | Tidak | `""` | OAuth User Access Token Meta Threads (`threads_basic`, `threads_content_publish`, `threads_manage_insights`). |
-| `THREADS_AUTO_LINK_MIN_VIEWS` | Tidak | `100` | Minimum `views` utas utama sebelum bot otomatis mengirim *reply* berisi link affiliate (`0` = kirim langsung). |
-| `THREADS_CURATOR_HOUR` | Tidak | `10` | Jam pengiriman draf kurasi Threads harian otomatis (`0`–`23`) untuk chat yang mengaktifkan `/subscribe threads`. |
+| `THREADS_AUTO_LINK_MIN_VIEWS` | Tidak | `50` | Target `views` utas utama untuk memicu auto-reply link Shopee lebih awal (`0` = kirim langsung). |
+| `THREADS_AUTO_LINK_MAX_WAIT_MINUTES` | Tidak | `30` | Batas waktu tunggu maksimal (menit) sebelum link Shopee tetap di-reply otomatis meski `views` belum tercapai. |
+| `THREADS_SCHEDULE_HOURS` | Tidak | `8,13,20` | Jam tayang otomatis harian untuk `/threads auto` (*Full Autopilot*) atau `/threads review`. |
 
 ---
 
@@ -267,13 +273,15 @@ pm2 restart wabot
 | **Sekretaris Pribadi** | `/kontak <nama/nomor>` | Mencari kontak WhatsApp (khusus Personal Chat). |
 | | `/jadwalpesan` | Melihat antrean pesan keluar terjadwal (khusus Personal Chat). |
 | | `/jadwalpesan hapus <id>` | Membatalkan pengiriman pesan terjadwal `#id` (khusus Personal Chat). |
-| **Threads Affiliate Curator** | `/threads` | Membuka **Dashboard Interaktif** (`POST /send/interactive` `single_select`) untuk kurasi & review draf. |
-| | `/threads buat [topik]` | Riset & buat draf utas kurasi + kirim kartu **Approve / Revisi / Reject** interaktif. |
-| | `/threads draft [id]` | Menampilkan ulang kartu review interaktif untuk draf pending. |
+| **Shopee → Threads Autopilot** | *(Paste link Shopee langsung)* | Otomatis simpan produk ke stok & kirim kartu review interaktif (`✅ Approve` / `✏️ Revisi` / `❌ Reject`). |
+| | `/threads` | Membuka kartu kontrol (`🚀 Post Otomatis 1x`, `✨ Buat Draft`, `📦 Stok Produk`). |
+| | `/threads <auto\|review\|off>` | Mengatur jadwal tayang otomatis harian (*Full Autopilot*, *Review Manual*, atau *Nonaktif*). |
+| | `/threads post [topik]` | Membuat & langsung menayangkan 1 konten ke Threads saat itu juga. |
+| | `/threads buat [topik]` | Membuat 1 draf konten + kartu tombol review interaktif. |
 | | `/threads insights [id]` | Mengecek `views`, `likes`, `replies`, `reposts` post Threads secara real-time. |
-| | `/affiliate` | Melihat katalog produk & link affiliate yang tersimpan di chat ini. |
-| | `/affiliate tambah <Nama> \| <Niche> \| <URL> \| <Info>` | Menyimpan produk beserta link affiliate untuk bahan kurasi AI. |
-| | `/affiliate hapus <id>` | Menghapus produk affiliate `#id`. |
+| | `/produk [<teks + link> \| hapus <id>]` | Melihat, menambah (teks bebas + link Shopee), atau menghapus stok produk affiliate. |
+
+> 📖 **Dokumentasi Lengkap Shopee → Threads Autopilot:** Lihat panduan rinci di **[docs/threads-curator.md](docs/threads-curator.md)**.
 
 ---
 
@@ -321,6 +329,10 @@ pm2 restart wabot
   - *"!ai buatkan poll makan siang besok: Soto Betawi, Ayam Geprek, atau Ramen"*
   - *"Balas pakai voice note: jelaskan singkat apa itu RSI dalam trading"*
   - *(Di Personal Chat)* *"Cari kontak Pak Budi lalu jadwalkan pesan besok jam 09:00: Selamat pagi Pak Budi, izin mengingatkan jadwal meeting hari ini."*
+- **Shopee Affiliate & Threads Autopilot:**
+  - *(Langsung paste)* *"Cek Baseus Screenbar Lampu Monitor LED Rp329.000 di Shopee! https://s.shopee.co.id/xxxx"*
+  - *"Langsung postingkan 1 konten dari stok produk Shopee ke Threads sekarang"*
+  - *"Berapa views dan likes postingan Threads terakhirku?"*
 
 ---
 
@@ -332,7 +344,8 @@ Seluruh jadwal berjalan sesuai `TIMEZONE` yang disetel di `.env`:
 | --- | --- | --- |
 | `* * * * *` (Tiap menit) | Pengingat Dinamis & Pesan Terjadwal | Mengeksekusi pengingat `/ingatkan` dan antrean `/jadwalpesan` yang sudah jatuh tempo. |
 | `*/5 * * * *` (Tiap 5 menit) | Crypto Price Alert | Mengecek harga spot Binance/CoinGecko (tidak melakukan request jaringan bila tidak ada alert aktif). |
-| `0 * * * *` (Tiap jam) | Pengingat Tagihan | Mengecek tagihan H-N / jatuh tempo mulai jam `BILL_REMINDER_HOUR` untuk chat yang berlangganan `tagihan`. |
+| `*/15 * * * *` (Tiap 15 menit) | Threads Hybrid Auto-Link | Mengecek `views` post Threads yang sedang menunggu *auto-link* dan otomatis membalas link Shopee saat mencapai target `views` atau `30 menit`. |
+| `0 * * * *` (Tiap jam) | Pengingat Tagihan & Threads Autopilot | Mengecek tagihan jatuh tempo serta menjalankan publikasi otomatis `/threads auto` (atau draf `/threads review`) pada jam `THREADS_SCHEDULE_HOURS`. |
 | `0 */3 * * *` (Tiap 3 jam) | Analisa Market BTC | Mengirim analisa teknikal BTC otomatis ke chat yang berlangganan `btc`. |
 | `0 23 * * *` (Jam 23:00) | Laporan Keuangan Harian | Mengirim rekap harian + evaluasi AI terhadap memori budget ke chat yang berlangganan `report`. |
 | `0 3 * * *` (Jam 03:00) | Pemeliharaan SQLite | Membersihkan riwayat dedup webhook lama, log grup lama, poll tertutup lama, dan riwayat aksi usang. |

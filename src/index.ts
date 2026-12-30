@@ -35,7 +35,8 @@ const assistant = new AssistantService(
   config.geminiTtsModel,
   config.geminiTtsVoice,
   threads,
-  config.threadsAutoLinkMinViews ?? 100
+  config.threadsAutoLinkMinViews ?? 50,
+  config.threadsAutoLinkMaxWaitMinutes ?? 30
 );
 
 const app = new Hono();

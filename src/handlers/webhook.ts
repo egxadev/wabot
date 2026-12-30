@@ -54,7 +54,9 @@ import {
 import { handlePollVoteEvent } from './polls.js';
 import {
   createThreadsClientFromConfig,
+  extractShopeeUrl,
   handleThreadsInteractiveSelection,
+  ingestShopeeLinkAndCreateDraft,
   reviseAndStoreDraft,
   sendDraftReviewInteractive,
   THREADS_BUTTON_PREFIX,
@@ -417,8 +419,9 @@ async function processIncomingMessage(
         ttsVoice: config.geminiTtsVoice,
         timeZone: config.timezone,
         billReminderHour: config.billReminderHour,
-        threadsCuratorHour: config.threadsCuratorHour,
+        threadsScheduleHours: config.threadsScheduleHours,
         threadsAutoLinkMinViews: config.threadsAutoLinkMinViews,
+        threadsAutoLinkMaxWaitMinutes: config.threadsAutoLinkMaxWaitMinutes,
         threadsClient,
         chatId,
         isGroup,
@@ -456,20 +459,51 @@ async function processIncomingMessage(
         via = 'gemini';
       }
 
-      console.log(
-        `[webhook] Handling id=${targetUserWaId} chat=${chatId} via=${via}${options.isEdited ? ' (edited)' : ''}${assistantMedia ? ` mime=${assistantMedia.mimeType}` : ''}`
-      );
-      replyText = await assistant.reply({
-        chatId,
-        isGroup,
-        senderJid,
-        senderName,
-        userText: cleanedText,
-        quotedBody: payload.quoted_body,
-        media: assistantMedia,
-        onEntityCreated,
-        onTypingRefresh: typing.refresh,
-      });
+      // Fast-path: pasting a Shopee link (with optional product screenshot) auto-saves & generates interactive draft
+      const shopeeUrl = !cleanedText.startsWith('/')
+        ? extractShopeeUrl(cleanedText)
+        : null;
+      if (shopeeUrl) {
+        const { draft } = await ingestShopeeLinkAndCreateDraft(
+          {
+            db,
+            ai,
+            model: config.geminiModel,
+            timeZone: config.timezone,
+            autoLinkMinViews: config.threadsAutoLinkMinViews ?? 50,
+          },
+          {
+            chatId,
+            rawText: cleanedText,
+            shopeeUrl,
+            media: assistantMedia?.mimeType.startsWith('image/')
+              ? assistantMedia
+              : undefined,
+          }
+        );
+        await sendDraftReviewInteractive(
+          { db, gowa },
+          chatId,
+          draft,
+          `🛍️ Draft Shopee #${draft.id}`
+        );
+        replyText = '';
+      } else {
+        console.log(
+          `[webhook] Handling id=${targetUserWaId} chat=${chatId} via=${via}${options.isEdited ? ' (edited)' : ''}${assistantMedia ? ` mime=${assistantMedia.mimeType}` : ''}`
+        );
+        replyText = await assistant.reply({
+          chatId,
+          isGroup,
+          senderJid,
+          senderName,
+          userText: cleanedText,
+          quotedBody: payload.quoted_body,
+          media: assistantMedia,
+          onEntityCreated,
+          onTypingRefresh: typing.refresh,
+        });
+      }
     } else {
       console.log(
         `[webhook] Handling id=${targetUserWaId} chat=${chatId} via=${via}${options.isEdited ? ' (edited)' : ''}`

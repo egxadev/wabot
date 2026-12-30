@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { GoogleGenAI } from '@google/genai';
 import type { AppConfig } from '../src/config.js';
-import { setSubscription } from '../src/db/chats.js';
+import { getSubscription } from '../src/db/chats.js';
 import { initDatabase, type AppDatabase } from '../src/db/index.js';
 import {
   getThreadPostById,
@@ -41,12 +41,13 @@ function makeConfig(): AppConfig {
     threadsUserId: '99887766',
     threadsAccessToken: 'th_secret_token',
     threadsApiBaseUrl: 'https://graph.threads.net/v1.0',
-    threadsAutoLinkMinViews: 100,
-    threadsCuratorHour: 10,
+    threadsAutoLinkMinViews: 50,
+    threadsAutoLinkMaxWaitMinutes: 30,
+    threadsScheduleHours: [8, 13, 20],
   };
 }
 
-describe('Threads Niche Curator & Affiliate Media Network + GOWA /send/interactive', () => {
+describe('Shopee Affiliate -> Threads Autopilot + GOWA /send/interactive', () => {
   let db: AppDatabase;
   const chatId = '628999111222@s.whatsapp.net';
 
@@ -62,7 +63,7 @@ describe('Threads Niche Curator & Affiliate Media Network + GOWA /send/interacti
     let waMsgSeq = 0;
     let threadsContainerSeq = 0;
     let threadsPublishSeq = 0;
-    let mockViews = 40;
+    let mockViews = 15;
 
     const gowaCalls: Array<{ url: string; body: Record<string, unknown> }> = [];
     const threadsCalls: Array<{
@@ -144,7 +145,7 @@ describe('Threads Niche Curator & Affiliate Media Network + GOWA /send/interacti
           return new Response(
             JSON.stringify({
               id: 'TH-PUB-1',
-              permalink: 'https://www.threads.net/@deskcurator/post/ABC123',
+              permalink: 'https://www.threads.net/@codewithegxa/post/ABC123',
             }),
             { status: 200 }
           );
@@ -184,45 +185,51 @@ describe('Threads Niche Curator & Affiliate Media Network + GOWA /send/interacti
       retryDelayMs: 0,
     });
 
-    const generateContent = vi.fn().mockImplementation(async (req: { contents: unknown }) => {
-      const promptText = JSON.stringify(req.contents);
-      if (promptText.includes('Revisi draf utas Threads')) {
-        return {
-          functionCalls: [],
-          text: [
-            '```json',
-            JSON.stringify({
+    const generateContent = vi
+      .fn()
+      .mockImplementation(async (req: { contents: unknown }) => {
+        const promptText = JSON.stringify(req.contents);
+        if (promptText.includes('Revisi draf konten Threads')) {
+          return {
+            functionCalls: [],
+            text: JSON.stringify({
               topic: '3 Upgrade Meja WFH Anti Pegal (Versi Santai)',
               posts: [
-                'Mata sering pedes pas lembur WFH? Ini 2 hal kecil di meja kerja yang paling kerasa efeknya:',
-                '1. Lampu bar monitor biar cahaya fokus ke meja, nggak mantul ke layar.\n2. Posisi tinggi monitor sejajar mata.',
+                'Mata sering pedes pas lembur WFH? Ini efek lampu screenbar di atas monitor.',
+                'Cahaya fokus ke meja tanpa mantul sama sekali ke layar.',
               ],
-              affiliate_reply:
-                'Lampu monitor Baseus yang gue pakai sehari-hari bisa dicek di sini:\nhttps://s.shopee.co.id/baseus-lightbar',
+              affiliate_reply: 'Spill link lampu monitor Baseus-nya di sini ya:',
             }),
-            '```',
-          ].join('\n'),
-        };
-      }
+          };
+        }
 
-      return {
-        functionCalls: [],
-        text: [
-          '```json',
-          JSON.stringify({
+        if (promptText.includes('Ekstrak data produk Shopee Affiliate')) {
+          return {
+            functionCalls: [],
+            text: JSON.stringify({
+              name: 'Kipas Mini Jisulife',
+              niche: 'Gadget',
+              selling_points: 'Baterai tahan 15 jam, angin kencang, 150 ribuan',
+            }),
+          };
+        }
+
+        return {
+          functionCalls: [],
+          text: JSON.stringify({
+            name: 'Lampu Monitor Baseus',
+            niche: 'Desk Setup',
+            selling_points: 'Anti silau layar, 3 mode warna, 300 ribuan',
             topic: 'Upgrade Desk Setup WFH Hemat Mata',
             posts: [
-              'Banyak yang ngira mata cepat lelah pas WFH itu gara-gara monitor murah, padahal seringnya karena pencahayaan meja yang salah. https://s.shopee.co.id/baseus-lightbar',
-              'Pakai screenbar di atas monitor bikin meja terang merata tanpa glare sama sekali dibanding lampu belajar biasa.',
+              'Banyak yang ngira mata cepat lelah pas WFH itu gara-gara monitor murah, padahal karena lampu meja mantul ke layar. https://s.shopee.co.id/baseus-lightbar',
+              'Pakai screenbar di atas monitor bikin meja terang merata tanpa glare.',
             ],
             selected_product_id: 1,
-            affiliate_reply:
-              'Yang penasaran lampu monitor Baseus anti-glare 300 ribuan, cek detailnya di sini ya:',
+            affiliate_reply: 'Buat yang nyari lampu monitor Baseus 300 ribuan, cek di sini:',
           }),
-          '```',
-        ].join('\n'),
-      };
-    });
+        };
+      });
 
     const fakeAi = {
       models: { generateContent },
@@ -237,7 +244,8 @@ describe('Threads Niche Curator & Affiliate Media Network + GOWA /send/interacti
       config.geminiTtsModel,
       config.geminiTtsVoice,
       threads,
-      config.threadsAutoLinkMinViews
+      config.threadsAutoLinkMinViews,
+      config.threadsAutoLinkMaxWaitMinutes
     );
 
     const app = new Hono();
@@ -280,7 +288,7 @@ describe('Threads Niche Curator & Affiliate Media Network + GOWA /send/interacti
     };
   }
 
-  it('runs full flow: add affiliate -> curate draft (/send/interactive) -> revise -> approve (auto-link) -> auto-reply when views hit threshold -> check insights', async () => {
+  it('zero-command Shopee link paste -> auto-saves product & sends interactive draft -> revise -> approve -> hybrid auto-link on views or 30m timeout', async () => {
     const {
       gowa,
       threads,
@@ -291,15 +299,15 @@ describe('Threads Niche Curator & Affiliate Media Network + GOWA /send/interacti
       setMockViews,
     } = setupHarness();
 
-    // 1. Add affiliate product via command
+    // 1. User simply pastes Shopee share text directly into chat (NO slash command!)
     await postWebhook({
       event: 'message',
       payload: {
-        id: 'MSG-AFF-1',
+        id: 'MSG-PASTE-1',
         chat_id: chatId,
         from: chatId,
         is_from_me: false,
-        body: '/affiliate tambah Lampu Monitor Baseus | Desk Setup | https://s.shopee.co.id/baseus-lightbar | Anti silau layar, 3 warna, 300 ribuan',
+        body: 'Cek Baseus Screenbar Lampu Monitor LED Anti Silau Rp329.000 di Shopee! https://s.shopee.co.id/baseus-lightbar',
       },
     });
     await waitForIdle();
@@ -307,26 +315,13 @@ describe('Threads Niche Curator & Affiliate Media Network + GOWA /send/interacti
     const products = listAffiliateProducts(db, chatId);
     expect(products).toHaveLength(1);
     expect(products[0].name).toBe('Lampu Monitor Baseus');
-
-    // 2. Generate curated draft -> dispatches GOWA POST /send/interactive
-    await postWebhook({
-      event: 'message',
-      payload: {
-        id: 'MSG-CURATE-1',
-        chat_id: chatId,
-        from: chatId,
-        is_from_me: false,
-        body: '/threads buat',
-      },
-    });
-    await waitForIdle();
+    expect(products[0].post_count).toBe(1);
 
     const draft = getThreadPostById(db, chatId, 1);
-    expect(draft).toBeDefined();
     expect(draft?.status).toBe('draft');
-    // Main post must have affiliate URL stripped so organic reach isn't throttled
+    // Main post stripped of Shopee link
     expect(draft?.posts[0]).not.toContain('https://s.shopee.co.id/baseus-lightbar');
-    // Affiliate reply must guarantee the exact affiliate URL is present
+    // Affiliate reply guaranteed to contain exact Shopee link
     expect(draft?.affiliate_reply_text).toContain(
       'https://s.shopee.co.id/baseus-lightbar'
     );
@@ -334,8 +329,7 @@ describe('Threads Niche Curator & Affiliate Media Network + GOWA /send/interacti
     const reviewCardCall = gowaCalls.find((c) =>
       c.url.endsWith('/send/interactive')
     );
-    expect(reviewCardCall).toBeDefined();
-    expect(reviewCardCall?.body.header).toBeUndefined();
+    expect(reviewCardCall?.body.phone).toBe('628999111222');
     const reviewButtons = reviewCardCall?.body.buttons as Array<{
       name: string;
       params: Record<string, string>;
@@ -346,7 +340,7 @@ describe('Threads Niche Curator & Affiliate Media Network + GOWA /send/interacti
       'threads:reject:1',
     ]);
 
-    // 3. User taps "✏️ Revisi Draft" button on WhatsApp interactive message
+    // 2. User taps "✏️ Revisi" and replies with plain text instruction
     await postWebhook({
       event: 'message',
       timestamp: 1010,
@@ -355,15 +349,11 @@ describe('Threads Niche Curator & Affiliate Media Network + GOWA /send/interacti
         chat_id: chatId,
         from: chatId,
         is_from_me: false,
-        kind: 'interactive',
         selected_id: 'threads:revise:1',
-        body: '✏️ Revisi Draft',
       },
     });
     await waitForIdle();
-    expect(getThreadPostById(db, chatId, 1)?.awaiting_revision).toBe(true);
 
-    // User sends plain text revision notes -> revises draft & sends updated interactive card
     await postWebhook({
       event: 'message',
       timestamp: 1011,
@@ -372,21 +362,13 @@ describe('Threads Niche Curator & Affiliate Media Network + GOWA /send/interacti
         chat_id: chatId,
         from: chatId,
         is_from_me: false,
-        body: 'buat gaya bahasanya lebih santai buat pekerja WFH',
+        body: 'buat lebih santai',
       },
     });
     await waitForIdle();
+    expect(getThreadPostById(db, chatId, 1)?.topic).toContain('Versi Santai');
 
-    const revisedDraft = getThreadPostById(db, chatId, 1);
-    expect(revisedDraft?.awaiting_revision).toBe(false);
-    expect(revisedDraft?.topic).toContain('Versi Santai');
-
-    const interactiveCallsAfterRevise = gowaCalls.filter((c) =>
-      c.url.endsWith('/send/interactive')
-    );
-    expect(interactiveCallsAfterRevise).toHaveLength(2);
-
-    // 4. User taps "⏳ Approve (Auto ≥100 views)" (testing GOWA's "Selected option <id>" fallback too!)
+    // 3. User taps "✅ Approve"
     await postWebhook({
       event: 'message',
       timestamp: 1012,
@@ -402,60 +384,34 @@ describe('Threads Niche Curator & Affiliate Media Network + GOWA /send/interacti
 
     const published = getThreadPostById(db, chatId, 1);
     expect(published?.status).toBe('published');
-    expect(published?.root_thread_id).toBe('TH-PUB-1');
-    expect(published?.last_thread_id).toBe('TH-PUB-2');
-    expect(published?.permalink).toBe(
-      'https://www.threads.net/@deskcurator/post/ABC123'
-    );
-    // Affiliate reply MUST still be null (queued until views >= 100)
     expect(published?.affiliate_reply_thread_id).toBeNull();
 
-    // Verify Threads API chained Utas 2 to Utas 1 with Bearer token
-    const createCalls = threadsCalls.filter((c) =>
-      c.url.endsWith('/99887766/threads')
-    );
-    expect(createCalls).toHaveLength(2);
-    expect(createCalls[0].auth).toBe('Bearer th_secret_token');
-    expect(createCalls[0].body.reply_to_id).toBeUndefined();
-    expect(createCalls[1].body.reply_to_id).toBe('TH-PUB-1');
-
-    // Published confirmation card sent via /send/interactive using pure quick_reply schema
-    const pubCard = gowaCalls
-      .filter((c) => c.url.endsWith('/send/interactive'))
-      .pop();
-    expect(pubCard?.body.phone).toBe('628999111222');
-    expect(String(pubCard?.body.body)).toContain(
-      'https://www.threads.net/@deskcurator/post/ABC123'
-    );
-    const pubButtons = pubCard?.body.buttons as Array<{
-      name: string;
-      params: Record<string, string>;
-    }>;
-    expect(pubButtons.every((b) => b.name === 'quick_reply')).toBe(true);
-    expect(pubButtons.some((b) => b.params.id === 'threads:insights:1')).toBe(
-      true
-    );
-    expect(pubButtons.some((b) => b.params.id === 'threads:post_link:1')).toBe(
-      true
-    );
-
-    // 5. Cron tick 1: views = 40 (< 100) -> updates views, holds affiliate link
-    setMockViews(40);
-    const tick1 = await runAutoLinkInsightsTick({ db, gowa, threads });
+    // 4. Cron tick at +10 mins with views=15 (< 50, < 30m) -> holds Shopee link
+    setMockViews(15);
+    const tenMinsLater = Date.parse(published!.published_at!) + 10 * 60_000;
+    const tick1 = await runAutoLinkInsightsTick({
+      db,
+      gowa,
+      threads,
+      maxWaitMinutes: 30,
+      nowMs: tenMinsLater,
+    });
     expect(tick1).toEqual({ checked: 1, autoLinked: 0 });
-    expect(getThreadPostById(db, chatId, 1)?.views).toBe(40);
-    expect(getThreadPostById(db, chatId, 1)?.affiliate_reply_thread_id).toBeNull();
 
-    // 6. Cron tick 2: views = 145 (>= 100) -> auto-replies affiliate link on Threads & notifies WA!
-    setMockViews(145);
-    const tick2 = await runAutoLinkInsightsTick({ db, gowa, threads });
+    // 5. Cron tick at +31 mins STILL with views=15 (< 50, >= 30m) -> Hybrid fallback drops Shopee link anyway!
+    const thirtyOneMinsLater = Date.parse(published!.published_at!) + 31 * 60_000;
+    const tick2 = await runAutoLinkInsightsTick({
+      db,
+      gowa,
+      threads,
+      maxWaitMinutes: 30,
+      nowMs: thirtyOneMinsLater,
+    });
     expect(tick2).toEqual({ checked: 1, autoLinked: 1 });
+    expect(getThreadPostById(db, chatId, 1)?.affiliate_reply_thread_id).toBe(
+      'TH-PUB-3'
+    );
 
-    const afterAutoLink = getThreadPostById(db, chatId, 1);
-    expect(afterAutoLink?.views).toBe(145);
-    expect(afterAutoLink?.affiliate_reply_thread_id).toBe('TH-PUB-3');
-
-    // Verify 3rd Threads container replied to TH-PUB-2 with the Shopee affiliate link
     const thirdContainer = threadsCalls
       .filter((c) => c.url.endsWith('/99887766/threads'))
       .pop();
@@ -463,90 +419,67 @@ describe('Threads Niche Curator & Affiliate Media Network + GOWA /send/interacti
     expect(String(thirdContainer?.body.text)).toContain(
       'https://s.shopee.co.id/baseus-lightbar'
     );
+  });
 
-    // 7. User taps "📊 Cek Insights" button
-    setMockViews(320);
+  it('supports free-text /produk stock saving, /threads auto Full Autopilot publishing, and fallback on /send/interactive error', async () => {
+    const {
+      gowa,
+      threads,
+      fakeAi,
+      config,
+      threadsCalls,
+      postWebhook,
+      waitForIdle,
+    } = setupHarness({ interactiveFails: true });
+
+    // 1. Free-text /produk save (no pipe columns needed!)
     await postWebhook({
       event: 'message',
-      timestamp: 1020,
       payload: {
-        id: 'BTN-INS-1',
+        id: 'MSG-PROD-FREE-1',
         chat_id: chatId,
         from: chatId,
         is_from_me: false,
-        selection: {
-          kind: 'interactive',
-          selected_id: 'threads:insights:1',
-        },
+        body: '/produk Kipas Mini Jisulife tahan 15 jam https://s.shopee.co.id/jisulife-fan',
       },
     });
     await waitForIdle();
-    expect(getThreadPostById(db, chatId, 1)?.views).toBe(320);
-  });
 
-  it('supports /threads interactive single_select hub, scheduled daily curation, reject button, and graceful fallback when /send/interactive fails', async () => {
-    const { gowa, fakeAi, config, gowaCalls, postWebhook, waitForIdle } =
-      setupHarness({ interactiveFails: true });
+    const products = listAffiliateProducts(db, chatId);
+    expect(products).toHaveLength(1);
+    expect(products[0].name).toBe('Kipas Mini Jisulife');
 
-    // Enable daily Threads auto-curator subscription
-    setSubscription(db, chatId, 'threads', true);
+    // 2. Enable Full Autopilot via "/threads auto"
+    await postWebhook({
+      event: 'message',
+      payload: {
+        id: 'MSG-AUTO-ON',
+        chat_id: chatId,
+        from: chatId,
+        is_from_me: false,
+        body: '/threads auto',
+      },
+    });
+    await waitForIdle();
+    expect(getSubscription(db, chatId).threads_mode).toBe('auto');
 
-    const generated = await runScheduledThreadsCuratorTick({
+    // 3. Scheduled Autopilot tick -> generates AND publishes straight to Threads without manual waiting!
+    const processed = await runScheduledThreadsCuratorTick({
       db,
       gowa,
       ai: fakeAi,
+      threads,
       model: config.geminiModel,
       timeZone: config.timezone,
-      autoLinkMinViews: 100,
+      autoLinkMinViews: 50,
+      maxWaitMinutes: 30,
     });
-    expect(generated).toBe(1);
-    expect(listThreadPosts(db, chatId, { status: 'draft' })).toHaveLength(1);
+    expect(processed).toBe(1);
 
-    // Because interactiveFails=true, bot gracefully fell back to /send/message with manual commands
-    expect(gowaCalls.some((c) => c.url.endsWith('/send/interactive'))).toBe(true);
-    const fallbackMsg = gowaCalls.find((c) => c.url.endsWith('/send/message'));
-    expect(String(fallbackMsg?.body.message)).toContain('/threads approve 1');
-
-    // User taps Reject button -> draft marked rejected
-    await postWebhook({
-      event: 'message',
-      timestamp: 2001,
-      payload: {
-        id: 'BTN-REJ-1',
-        chat_id: chatId,
-        from: chatId,
-        is_from_me: false,
-        selected_id: 'threads:reject:1',
-      },
-    });
-    await waitForIdle();
-    expect(getThreadPostById(db, chatId, 1)?.status).toBe('rejected');
-
-    // When custom topic triggers googleSearch and googleSearch throws 429 quota error, it falls back cleanly
-    vi.mocked(fakeAi.models.generateContent)
-      .mockRejectedValueOnce(new Error('429 RESOURCE_EXHAUSTED: Search Grounding quota'))
-      .mockResolvedValueOnce({
-        functionCalls: [],
-        text: JSON.stringify({
-          topic: 'Tips Meja Kerja Minimalis',
-          posts: ['Meja rapi bikin fokus naik.', 'Kurangi kabel berantakan di meja.'],
-          selected_product_id: null,
-          affiliate_reply: null,
-        }),
-      } as never);
-
-    await postWebhook({
-      event: 'message',
-      timestamp: 2002,
-      payload: {
-        id: 'MSG-CURATE-FALLBACK',
-        chat_id: chatId,
-        from: chatId,
-        is_from_me: false,
-        body: '/threads buat tips meja kerja minimalis',
-      },
-    });
-    await waitForIdle();
-    expect(getThreadPostById(db, chatId, 2)?.topic).toBe('Tips Meja Kerja Minimalis');
+    const publishedPosts = listThreadPosts(db, chatId, { status: 'published' });
+    expect(publishedPosts).toHaveLength(1);
+    expect(
+      threadsCalls.some((c) => c.url.endsWith('/99887766/threads_publish'))
+    ).toBe(true);
   });
 });

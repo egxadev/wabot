@@ -1,6 +1,6 @@
-import type { GoogleGenAI } from '@google/genai';
+import type { GoogleGenAI, Part } from '@google/genai';
 import type { AppConfig } from '../config.js';
-import { getSubscription, listSubscribedChats } from '../db/chats.js';
+import { getSubscription, listThreadsScheduledChats } from '../db/chats.js';
 import type { AppDatabase } from '../db/index.js';
 import { listMemories } from '../db/memories.js';
 import { saveMessage } from '../db/messages.js';
@@ -39,6 +39,18 @@ export const THREADS_BUTTON_PREFIX = 'threads:';
 
 const THREADS_API_TIMEOUT_MS = 20_000;
 
+const SHOPEE_URL_REGEX =
+  /https?:\/\/(?:s\.shopee\.co\.id|(?:id\.)?shp\.ee|(?:www\.)?shopee\.co\.id)\/[^\s<>")\]}]+/i;
+const ANY_URL_REGEX = /https?:\/\/[^\s<>")\]}]+/i;
+
+const SHOPEE_HOOK_ANGLES = [
+  'MULAI DARI MASALAH RELATABLE: Buka dengan keluhan/masalah sehari-hari yang sering dialami orang, lalu ceritakan bagaimana barang ini membereskan masalah itu secara praktis.',
+  'REVIEW JUJUR PEMAKAIAN: Ceritakan pengalaman pakai secara kasual (sebut kelebihan yang paling terasa + 1 ekspektasi realistis supaya pembaca percaya dan tidak terkesan iklan).',
+  'BEFORE VS AFTER UPGRADE KECIL: Bandingkan bedanya aktivitas harian sebelum vs sesudah pakai barang ini.',
+  'TIPS ANTI SALAH BELI: Bagikan 2-3 poin singkat cara memilih produk kategori ini agar tidak rugi/zonk, lalu jadikan produk ini contoh pilihan yang aman.',
+  'RACUN BUDGET WORTH IT: Fokus pada nilai fungsi dibanding harganya ("awalnya kira gimmick, ternyata kepakai terus tiap hari").',
+];
+
 export interface ThreadsPostInsights {
   views: number;
   likes: number;
@@ -52,6 +64,16 @@ interface ThreadsClientOptions {
   baseUrl?: string;
   fetchImpl?: typeof fetch;
   retryDelayMs?: number;
+}
+
+export function extractShopeeUrl(text: string): string | null {
+  const match = SHOPEE_URL_REGEX.exec(text);
+  return match ? match[0].replace(/[.,;!?]+$/, '') : null;
+}
+
+export function extractAnyUrl(text: string): string | null {
+  const match = ANY_URL_REGEX.exec(text);
+  return match ? match[0].replace(/[.,;!?]+$/, '') : null;
 }
 
 export function splitThreadsText(
@@ -68,27 +90,19 @@ export function splitThreadsText(
   while (remaining.length > maxLen) {
     const window = remaining.slice(0, maxLen);
     let splitAt = window.lastIndexOf('\n\n');
-    if (splitAt < Math.floor(maxLen * 0.4)) {
-      splitAt = window.lastIndexOf('\n');
-    }
+    if (splitAt < Math.floor(maxLen * 0.4)) splitAt = window.lastIndexOf('\n');
     if (splitAt < Math.floor(maxLen * 0.4)) {
       splitAt = window.lastIndexOf('. ');
       if (splitAt > 0) splitAt += 1;
     }
-    if (splitAt < Math.floor(maxLen * 0.4)) {
-      splitAt = window.lastIndexOf(' ');
-    }
-    if (splitAt <= 0) {
-      splitAt = maxLen;
-    }
+    if (splitAt < Math.floor(maxLen * 0.4)) splitAt = window.lastIndexOf(' ');
+    if (splitAt <= 0) splitAt = maxLen;
 
     chunks.push(remaining.slice(0, splitAt).trim());
     remaining = remaining.slice(splitAt).trim();
   }
 
-  if (remaining.length > 0) {
-    chunks.push(remaining);
-  }
+  if (remaining.length > 0) chunks.push(remaining);
   return chunks;
 }
 
@@ -146,12 +160,10 @@ export class ThreadsClient {
   }): Promise<{ id: string }> {
     this.ensureConfigured();
     const trimmed = params.text.trim();
-    if (!trimmed) {
-      throw new Error('Teks post Threads tidak boleh kosong.');
-    }
+    if (!trimmed) throw new Error('Teks post Threads tidak boleh kosong.');
     if (trimmed.length > MAX_THREADS_POST_LENGTH) {
       throw new Error(
-        `Teks post melebihi batas ${MAX_THREADS_POST_LENGTH} karakter (${trimmed.length}).`
+        `Teks post melebihi ${MAX_THREADS_POST_LENGTH} karakter (${trimmed.length}).`
       );
     }
 
@@ -174,8 +186,7 @@ export class ThreadsClient {
       );
     }
 
-    const createJson = (await createRes.json()) as { id?: string };
-    const creationId = createJson.id?.trim();
+    const creationId = ((await createRes.json()) as { id?: string }).id?.trim();
     if (!creationId) {
       throw new Error('Threads API tidak mengembalikan creation_id.');
     }
@@ -199,15 +210,12 @@ export class ThreadsClient {
 
     if (!pubRes.ok) {
       const errText = await pubRes.text().catch(() => '');
-      throw new Error(
-        `Threads publish gagal (${pubRes.status}): ${errText}`
-      );
+      throw new Error(`Threads publish gagal (${pubRes.status}): ${errText}`);
     }
 
-    const pubJson = (await pubRes.json()) as { id?: string };
-    const publishedId = pubJson.id?.trim();
+    const publishedId = ((await pubRes.json()) as { id?: string }).id?.trim();
     if (!publishedId) {
-      throw new Error('Threads API tidak mengembalikan ID post yang dipublish.');
+      throw new Error('Threads API tidak mengembalikan ID post.');
     }
 
     return { id: publishedId };
@@ -223,8 +231,7 @@ export class ThreadsClient {
         signal: AbortSignal.timeout(THREADS_API_TIMEOUT_MS),
       });
       if (!res.ok) return null;
-      const data = (await res.json()) as { permalink?: string };
-      return data.permalink?.trim() || null;
+      return ((await res.json()) as { permalink?: string }).permalink?.trim() || null;
     } catch {
       return null;
     }
@@ -255,14 +262,11 @@ export class ThreadsClient {
     }
 
     const rootThreadId = publishedIds[0];
-    const lastThreadId = publishedIds[publishedIds.length - 1];
-    const permalink = await this.getPermalink(rootThreadId);
-
     return {
       rootThreadId,
-      lastThreadId,
+      lastThreadId: publishedIds[publishedIds.length - 1],
       publishedIds,
-      permalink,
+      permalink: await this.getPermalink(rootThreadId),
     };
   }
 
@@ -296,14 +300,12 @@ export class ThreadsClient {
     };
 
     for (const item of json.data ?? []) {
-      const val = Number(
-        item.total_value?.value ?? item.values?.[0]?.value ?? 0
-      );
-      const safeVal = Number.isFinite(val) ? val : 0;
-      if (item.name === 'views') metrics.views = safeVal;
-      else if (item.name === 'likes') metrics.likes = safeVal;
-      else if (item.name === 'replies') metrics.replies = safeVal;
-      else if (item.name === 'reposts') metrics.reposts = safeVal;
+      const val = Number(item.total_value?.value ?? item.values?.[0]?.value ?? 0);
+      const safe = Number.isFinite(val) ? val : 0;
+      if (item.name === 'views') metrics.views = safe;
+      else if (item.name === 'likes') metrics.likes = safe;
+      else if (item.name === 'replies') metrics.replies = safe;
+      else if (item.name === 'reposts') metrics.reposts = safe;
     }
 
     return metrics;
@@ -340,9 +342,12 @@ function extractJsonObject(raw: string): Record<string, unknown> | null {
 }
 
 function stripUrlsFromMainPosts(posts: string[], bannedUrl?: string): string[] {
-  if (!bannedUrl) return posts;
   return posts
-    .map((p) => p.replaceAll(bannedUrl, '').replace(/\s+\n/g, '\n').trim())
+    .map((p) => {
+      let cleaned = bannedUrl ? p.replaceAll(bannedUrl, '') : p;
+      cleaned = cleaned.replace(SHOPEE_URL_REGEX, '').replace(/\s+\n/g, '\n').trim();
+      return cleaned;
+    })
     .filter(Boolean);
 }
 
@@ -350,21 +355,222 @@ function ensureAffiliateUrlInReply(
   replyText: string | null | undefined,
   product: AffiliateProduct | undefined
 ): string | null {
-  if (!product) {
-    const clean = replyText?.trim();
-    return clean || null;
-  }
+  if (!product) return replyText?.trim() || null;
   const base =
     replyText?.trim() ||
-    `Buat yang mau cek detail dan harganya (${product.name}):`;
+    `Buat yang nyari link belinya (${product.name}), langsung cek di sini ya:`;
   if (base.includes(product.affiliate_url)) {
     return splitThreadsText(base, MAX_THREADS_POST_LENGTH)[0] ?? base;
   }
-  const maxPrefixLen =
-    MAX_THREADS_POST_LENGTH - product.affiliate_url.length - 2;
+  const maxPrefixLen = MAX_THREADS_POST_LENGTH - product.affiliate_url.length - 2;
   const trimmedBase =
     base.length > maxPrefixLen ? `${base.slice(0, maxPrefixLen - 3)}...` : base;
   return `${trimmedBase}\n${product.affiliate_url}`;
+}
+
+export async function saveProductFromFreeText(
+  deps: { db: AppDatabase; ai: GoogleGenAI; model: string },
+  params: {
+    chatId: string;
+    rawText: string;
+    media?: { dataBase64: string; mimeType: string };
+  }
+): Promise<AffiliateProduct> {
+  const { db, ai, model } = deps;
+  const trimmed = params.rawText.trim();
+
+  // Fast path: classic pipe format "Nama | Niche | URL | Info" (zero AI call!)
+  if (trimmed.includes('|') && !params.media) {
+    const parts = trimmed.split('|').map((s) => s.trim());
+    if (parts.length >= 3) {
+      const urlIdx = parts.findIndex((p) => /^https?:\/\//i.test(p));
+      if (urlIdx >= 1) {
+        const name = parts[0];
+        const niche = urlIdx >= 2 ? parts[1] : 'Shopee';
+        const affiliateUrl = parts[urlIdx];
+        const sellingPoints = parts.slice(urlIdx + 1).join(' | ') || name;
+        return addAffiliateProduct(db, {
+          chat_id: params.chatId,
+          name,
+          niche,
+          affiliate_url: affiliateUrl,
+          selling_points: sellingPoints,
+        });
+      }
+    }
+  }
+
+  const url = extractShopeeUrl(trimmed) ?? extractAnyUrl(trimmed);
+  if (!url) {
+    throw new Error(
+      'Link produk tidak ditemukan. Sertakan URL Shopee (misal https://s.shopee.co.id/xxx).'
+    );
+  }
+
+  const textWithoutUrl = trimmed.replace(url, '').trim();
+  // If user gave short clean text without needing image analysis, only invoke Gemini when helpful
+  const parts: Part[] = [];
+  if (params.media) {
+    parts.push({
+      inlineData: {
+        mimeType: params.media.mimeType,
+        data: params.media.dataBase64,
+      },
+    });
+  }
+  parts.push({
+    text: [
+      'Ekstrak data produk Shopee Affiliate dari teks/gambar berikut.',
+      `Teks input: "${textWithoutUrl || '(lihat gambar / tebak dari konteks)'}"`,
+      'Balas HANYA JSON valid: {"name": "Nama produk ringkas", "niche": "Kategori singkat", "selling_points": "Keunggulan utama, fungsi, & harga jika terlihat"}',
+    ].join('\n'),
+  });
+
+  let name = textWithoutUrl.slice(0, 60) || 'Produk Shopee Pilihan';
+  let niche = 'Shopee';
+  let sellingPoints = textWithoutUrl || 'Produk rekomendasi Shopee';
+
+  try {
+    const res = await ai.models.generateContent({
+      model,
+      contents: [{ role: 'user', parts }],
+      config: { responseMimeType: 'application/json' },
+    });
+    const parsed = extractJsonObject(res.text?.trim() ?? '');
+    if (typeof parsed?.name === 'string' && parsed.name.trim()) {
+      name = parsed.name.trim();
+    }
+    if (typeof parsed?.niche === 'string' && parsed.niche.trim()) {
+      niche = parsed.niche.trim();
+    }
+    if (
+      typeof parsed?.selling_points === 'string' &&
+      parsed.selling_points.trim()
+    ) {
+      sellingPoints = parsed.selling_points.trim();
+    }
+  } catch {
+    // Fallback to raw text extraction if AI extraction fails
+  }
+
+  return addAffiliateProduct(db, {
+    chat_id: params.chatId,
+    name,
+    niche,
+    affiliate_url: url,
+    selling_points: sellingPoints,
+  });
+}
+
+export async function ingestShopeeLinkAndCreateDraft(
+  deps: {
+    db: AppDatabase;
+    ai: GoogleGenAI;
+    model: string;
+    timeZone: string;
+    autoLinkMinViews?: number;
+  },
+  params: {
+    chatId: string;
+    rawText: string;
+    shopeeUrl: string;
+    media?: { dataBase64: string; mimeType: string };
+  }
+): Promise<{ product: AffiliateProduct; draft: ThreadPost }> {
+  const { db, ai, model } = deps;
+  const textWithoutUrl = params.rawText.replace(params.shopeeUrl, '').trim();
+  const memories = listMemories(db, params.chatId, 10);
+
+  const parts: Part[] = [];
+  if (params.media) {
+    parts.push({
+      inlineData: {
+        mimeType: params.media.mimeType,
+        data: params.media.dataBase64,
+      },
+    });
+  }
+  parts.push({
+    text: [
+      'Kamu adalah kreator konten "Racun Shopee" di Threads Indonesia yang santai, jujur, dan konversinya tinggi.',
+      'Dari info produk/screenshot berikut, lakukan 2 hal sekaligus: ekstrak info produk & tulis konten Threads siap tayang.',
+      `Catatan/teks share produk: "${textWithoutUrl || '(ekstrak dari screenshot produk)'}"`,
+      ...(memories.length > 0
+        ? [
+            'Gaya/niche akun dari memori:',
+            ...memories.map((m) => `- ${m.key}: ${m.value}`),
+          ]
+        : []),
+      '',
+      'Aturan penulisan konten Threads:',
+      '1. Tulis 1 atau maksimal 2 utas pendek (masing-masing <= 420 karakter) gaya cerita/racun jujur manusia asli di Threads.',
+      '2. DILARANG menaruh link/URL di dalam "posts", dan hindari kalimat iklan kaku ("Dapatkan segera!", "Solusi terbaik Anda!").',
+      '3. Tulis "affiliate_reply" singkat & kasual (<= 220 karakter, TANPA mengarang URL) untuk mengantar link beli Shopee di kolom komentar.',
+      '',
+      'Balas HANYA JSON valid:',
+      '{',
+      '  "name": "Nama produk bersih & singkat",',
+      '  "niche": "Kategori produk",',
+      '  "selling_points": "Ringkasan fungsi, keunggulan, & harga jika ada",',
+      '  "topic": "Judul singkat sudut pandang post",',
+      '  "posts": ["Utas utama memancing penasaran/relatable tanpa link", "Opsional utas ke-2 detail singkat"],',
+      '  "affiliate_reply": "Spill link belinya di sini ya biar nggak salah toko:"',
+      '}',
+    ].join('\n'),
+  });
+
+  const res = await ai.models.generateContent({
+    model,
+    contents: [{ role: 'user', parts }],
+    config: { responseMimeType: 'application/json' },
+  });
+
+  const parsed = extractJsonObject(res.text?.trim() ?? '');
+  const rawPosts = Array.isArray(parsed?.posts)
+    ? parsed.posts.map((p) => String(p).trim()).filter(Boolean)
+    : [];
+  if (rawPosts.length === 0) {
+    throw new Error('Gagal menyusun draf konten dari link Shopee tersebut.');
+  }
+
+  const product = addAffiliateProduct(db, {
+    chat_id: params.chatId,
+    name:
+      (typeof parsed?.name === 'string' && parsed.name.trim()) ||
+      textWithoutUrl.slice(0, 50) ||
+      'Produk Shopee',
+    niche:
+      (typeof parsed?.niche === 'string' && parsed.niche.trim()) || 'Shopee',
+    affiliate_url: params.shopeeUrl,
+    selling_points:
+      (typeof parsed?.selling_points === 'string' &&
+        parsed.selling_points.trim()) ||
+      textWithoutUrl ||
+      'Rekomendasi produk Shopee',
+  });
+
+  markAffiliateProductCurated(db, product.id);
+
+  const cleanPosts = enforceThreadsCharLimit(
+    stripUrlsFromMainPosts(rawPosts, product.affiliate_url)
+  );
+  const affiliateReply = ensureAffiliateUrlInReply(
+    typeof parsed?.affiliate_reply === 'string' ? parsed.affiliate_reply : null,
+    product
+  );
+  const topic =
+    (typeof parsed?.topic === 'string' && parsed.topic.trim()) || product.name;
+
+  const draft = createThreadDraft(db, {
+    chat_id: params.chatId,
+    topic,
+    posts: cleanPosts,
+    affiliate_product_id: product.id,
+    affiliate_reply_text: affiliateReply,
+    auto_link_min_views: deps.autoLinkMinViews ?? 50,
+  });
+
+  return { product, draft };
 }
 
 export async function generateAndStoreCuratedDraft(
@@ -393,79 +599,71 @@ export async function generateAndStoreCuratedDraft(
       : undefined;
   const targetProduct = explicitProduct ?? rotatedProduct;
 
+  const angleRule =
+    SHOPEE_HOOK_ANGLES[(targetProduct?.post_count ?? 0) % SHOPEE_HOOK_ANGLES.length];
   const topPosts = listTopPerformingPosts(db, params.chatId, 3).filter(
     (p) => p.views > 0 || p.likes > 0
   );
-  const memories = listMemories(db, params.chatId, 15);
+  const memories = listMemories(db, params.chatId, 12);
 
   const productCatalogLines =
     products.length > 0
       ? products.map(
           (p) =>
-            `- ID=${p.id} | Nama="${p.name}" | Niche="${p.niche}" | Keunggulan: ${p.selling_points}`
+            `- ID=${p.id} | Nama="${p.name}" | Kategori="${p.niche}" | Info: ${p.selling_points}`
         )
-      : ['(Belum ada katalog produk affiliate tersimpan)'];
+      : ['(Belum ada stok produk Shopee tersimpan)'];
 
   const performanceHint =
     topPosts.length > 0
       ? [
-          'Referensi performa post terbaik akun ini (tiru kekuatan pola hook-nya):',
+          'Contoh hook terbaik akun ini sebelumnya:',
           ...topPosts.map(
             (p) =>
-              `- (${p.views} views, ${p.likes} likes) Hook: "${(p.posts[0] ?? '').replace(/\s+/g, ' ').slice(0, 120)}"`
+              `- (${p.views} views) "${(p.posts[0] ?? '').replace(/\s+/g, ' ').slice(0, 110)}"`
           ),
         ]
       : [];
 
-  const memoryHint =
-    memories.length > 0
-      ? [
-          'Konteks & preferensi akun dari memori chat:',
-          ...memories.map((m) => `- ${m.key}: ${m.value}`),
-        ]
-      : [];
-
   const topicInstruction = params.topic?.trim()
-    ? `Topik yang diminta: "${params.topic.trim()}". Jika ada produk di katalog yang relevan dengan topik ini, pilih ID-nya.`
+    ? `Topik/arahan khusus: "${params.topic.trim()}". Cocokkan dengan ID produk di katalog bila relevan.`
     : targetProduct
-      ? `Fokus kurasi untuk mengedukasi/membandingkan masalah di niche "${targetProduct.niche}" yang mengarah secara natural ke produk ID=${targetProduct.id} ("${targetProduct.name}").`
-      : 'Pilih 1 topik kurasi bernilai tinggi (tips praktis / perbandingan tools atau produk populer hari ini).';
+      ? `Produk giliran sekarang: ID=${targetProduct.id} ("${targetProduct.name}" — ${targetProduct.selling_points}).\nSudut pandang wajib kali ini: ${angleRule}`
+      : 'Buat 1 post tips/rekomendasi produk harian yang relatable di Threads Indonesia.';
 
   const prompt = [
-    `Waktu saat ini: ${getCurrentDateTimeString(timeZone)} (${timeZone}).`,
-    'Kamu adalah kurator konten Threads & affiliate marketer berpengalaman.',
-    'Tugasmu menyusun draf utas (thread chain) Threads dengan jangkauan organik tinggi:',
-    '1. Utas utama (posts[0]) adalah HOOK kuat + insight/listicle/komparasi jujur TANPA link keluar sama sekali (agar reach tidak ditahan algoritma).',
-    '2. Utas lanjutan (posts[1..2], total 2-3 utas) berisi poin kurasi padat, objektif, dan tidak terdengar seperti iklan kaku.',
-    '3. Setiap item di "posts" WAJIB <= 450 karakter.',
-    '4. Jika produk affiliate cocok, tulis "affiliate_reply" terpisah (<= 350 karakter) berupa kalimat pengantar CTA yang kasual & jujur (TANPA mengarang URL; sistem akan menempelkan URL affiliate asli secara otomatis). Jika tidak ada produk yang cocok, isi null.',
+    `Waktu: ${getCurrentDateTimeString(timeZone)} (${timeZone}).`,
+    'Kamu adalah kreator konten "Racun Shopee Affiliate" di Threads Indonesia.',
+    'Aturan wajib:',
+    '1. Buat 1 atau maksimal 2 utas pendek & padat (masing-masing <= 420 karakter), gaya ngobrol manusia asli di Threads (bukan bahasa brosur/iklan kaku).',
+    '2. Utas utama ("posts") WAJIB BERSIH TANPA URL/LINK agar jangkauan organik maksimal.',
+    '3. Jika memakai produk katalog, tulis "affiliate_reply" singkat & natural (<= 220 karakter, TANPA mengarang URL; sistem otomatis menempelkan link Shopee aslinya).',
     '',
     topicInstruction,
     '',
-    'Katalog Produk Affiliate:',
+    'Stok Produk Affiliate:',
     ...productCatalogLines,
     ...performanceHint,
-    ...memoryHint,
+    ...(memories.length > 0
+      ? ['Memori gaya akun:', ...memories.map((m) => `- ${m.key}: ${m.value}`)]
+      : []),
     '',
-    'Balas HANYA dalam JSON valid dengan skema berikut:',
+    'Balas HANYA JSON valid:',
     '{',
-    '  "topic": "Judul singkat topik",',
-    '  "posts": ["Utas 1 (hook + value tanpa URL)", "Utas 2 (isi kurasi tanpa URL)"],',
+    '  "topic": "Judul singkat konten",',
+    '  "posts": ["Utas 1 hook tajam tanpa link", "Opsional utas 2 singkat tanpa link"],',
     '  "selected_product_id": 1,',
-    '  "affiliate_reply": "Teks pengantar CTA balasan atau null"',
+    '  "affiliate_reply": "Kalimat singkat pengantar link Shopee atau null"',
     '}',
   ].join('\n');
 
   let rawText = '';
-  const wantWebSearch = Boolean(params.topic?.trim());
-  if (wantWebSearch) {
+  if (params.topic?.trim() && !targetProduct) {
     try {
       const grounded = await ai.models.generateContent({
         model,
         contents: prompt,
-        config: {
-          tools: [{ googleSearch: {} }],
-        },
+        config: { tools: [{ googleSearch: {} }] },
       });
       rawText = grounded.text?.trim() ?? '';
     } catch (err) {
@@ -477,14 +675,12 @@ export async function generateAndStoreCuratedDraft(
   }
 
   if (!rawText) {
-    const fallbackRes = await ai.models.generateContent({
+    const res = await ai.models.generateContent({
       model,
       contents: prompt,
-      config: {
-        responseMimeType: 'application/json',
-      },
+      config: { responseMimeType: 'application/json' },
     });
-    rawText = fallbackRes.text?.trim() ?? '';
+    rawText = res.text?.trim() ?? '';
   }
 
   const parsed = extractJsonObject(rawText);
@@ -504,14 +700,14 @@ export async function generateAndStoreCuratedDraft(
   const rawPosts = Array.isArray(parsed?.posts)
     ? parsed.posts.map((p) => String(p).trim()).filter(Boolean)
     : rawText
-      ? splitThreadsText(rawText.replace(/```[\s\S]*?```/g, '').trim(), 460).slice(
+      ? splitThreadsText(rawText.replace(/```[\s\S]*?```/g, '').trim(), 450).slice(
           0,
-          3
+          2
         )
       : [];
 
   if (rawPosts.length === 0) {
-    throw new Error('AI gagal menghasilkan draf utas Threads. Coba ulangi.');
+    throw new Error('AI gagal menghasilkan draf konten Threads. Coba ulangi.');
   }
 
   const cleanPosts = enforceThreadsCharLimit(
@@ -524,7 +720,7 @@ export async function generateAndStoreCuratedDraft(
   const resolvedTopic =
     (typeof parsed?.topic === 'string' && parsed.topic.trim()) ||
     params.topic?.trim() ||
-    (chosenProduct ? `${chosenProduct.niche}: ${chosenProduct.name}` : 'Kurasi Threads');
+    (chosenProduct ? chosenProduct.name : 'Kurasi Threads');
 
   if (chosenProduct) {
     markAffiliateProductCurated(db, chosenProduct.id);
@@ -536,21 +732,13 @@ export async function generateAndStoreCuratedDraft(
     posts: cleanPosts,
     affiliate_product_id: chosenProduct?.id ?? null,
     affiliate_reply_text: affiliateReply,
-    auto_link_min_views: deps.autoLinkMinViews ?? 100,
+    auto_link_min_views: deps.autoLinkMinViews ?? 50,
   });
 }
 
 export async function reviseAndStoreDraft(
-  deps: {
-    db: AppDatabase;
-    ai: GoogleGenAI;
-    model: string;
-  },
-  params: {
-    chatId: string;
-    draftId: number;
-    instruction: string;
-  }
+  deps: { db: AppDatabase; ai: GoogleGenAI; model: string },
+  params: { chatId: string; draftId: number; instruction: string }
 ): Promise<ThreadPost> {
   const { db, ai, model } = deps;
   const draft = getThreadPostById(db, params.chatId, params.draftId);
@@ -563,34 +751,20 @@ export async function reviseAndStoreDraft(
     : undefined;
 
   const prompt = [
-    'Revisi draf utas Threads berikut sesuai instruksi user.',
-    '- Setiap item di "posts" WAJIB <= 450 karakter dan TANPA URL keluar.',
-    product
-      ? `- Pertahankan URL affiliate persis ini di dalam "affiliate_reply": ${product.affiliate_url}`
-      : '- Jika ada "affiliate_reply", sesuaikan seperlunya (<= 450 karakter).',
-    '',
+    'Revisi draf konten Threads Shopee Affiliate berikut sesuai instruksi user.',
+    '- Setiap item di "posts" WAJIB <= 430 karakter dan TANPA URL/link.',
+    '- Buat tetap natural, tidak kaku, dan "affiliate_reply" tanpa mengarang URL baru.',
     `Topik saat ini: ${draft.topic}`,
     `Utas saat ini: ${JSON.stringify(draft.posts)}`,
-    `Reply affiliate saat ini: ${JSON.stringify(draft.affiliate_reply_text)}`,
-    '',
-    `Instruksi revisi user: "${params.instruction.trim()}"`,
-    '',
-    'Balas HANYA dalam blok JSON valid:',
-    '```json',
-    '{',
-    '  "topic": "Judul topik",',
-    '  "posts": ["Utas 1", "Utas 2"],',
-    '  "affiliate_reply": "Teks reply affiliate atau null"',
-    '}',
-    '```',
+    `Pengantar link saat ini: ${JSON.stringify(draft.affiliate_reply_text)}`,
+    `Instruksi revisi: "${params.instruction.trim()}"`,
+    'Balas HANYA JSON valid: {"topic": "...", "posts": ["..."], "affiliate_reply": "..."}',
   ].join('\n');
 
   const response = await ai.models.generateContent({
     model,
     contents: prompt,
-    config: {
-      responseMimeType: 'application/json',
-    },
+    config: { responseMimeType: 'application/json' },
   });
 
   const parsed = extractJsonObject(response.text?.trim() ?? '');
@@ -598,7 +772,7 @@ export async function reviseAndStoreDraft(
     ? parsed.posts.map((p) => String(p).trim()).filter(Boolean)
     : [];
   if (rawPosts.length === 0) {
-    throw new Error('Gagal memproses hasil revisi AI. Silakan coba instruksi lain.');
+    throw new Error('Gagal memproses hasil revisi AI.');
   }
 
   const cleanPosts = enforceThreadsCharLimit(
@@ -612,9 +786,7 @@ export async function reviseAndStoreDraft(
             : draft.affiliate_reply_text,
           product
         )
-      : typeof parsed?.affiliate_reply === 'string'
-        ? parsed.affiliate_reply.trim() || null
-        : null;
+      : null;
 
   const updated = updateThreadDraftContent(db, params.chatId, draft.id, {
     topic:
@@ -625,9 +797,7 @@ export async function reviseAndStoreDraft(
     affiliate_reply_text: affiliateReply,
   });
 
-  if (!updated) {
-    throw new Error(`Draft #${draft.id} gagal diperbarui.`);
-  }
+  if (!updated) throw new Error(`Draft #${draft.id} gagal diperbarui.`);
   return updated;
 }
 
@@ -670,27 +840,28 @@ export function formatDraftPreviewBody(
   draft: ThreadPost,
   product?: AffiliateProduct
 ): string {
-  const lines: string[] = [`*Topik:* ${draft.topic}`];
+  const lines: string[] = [];
   if (product) {
-    lines.push(`*Produk:* ${product.name} _(${product.niche})_`);
+    lines.push(`🛍️ *Produk:* ${product.name}`);
+  } else {
+    lines.push(`*Topik:* ${draft.topic}`);
   }
   lines.push('');
 
   draft.posts.forEach((post, idx) => {
-    lines.push(`*Utas ${idx + 1}/${draft.posts.length}* _(${post.length}/500)_`);
-    lines.push(post);
-    lines.push('');
+    const label =
+      draft.posts.length > 1
+        ? `*Utas ${idx + 1}/${draft.posts.length}* _(${post.length}/500)_`
+        : `*Post Utama* _(${post.length}/500)_`;
+    lines.push(label, post, '');
   });
 
   if (draft.affiliate_reply_text) {
     const modeNote =
       draft.auto_link_min_views > 0
-        ? `auto-reply saat ≥ ${draft.auto_link_min_views} views`
+        ? `auto-reply saat ≥${draft.auto_link_min_views} views / maks 30 mnt`
         : 'langsung di-reply';
-    lines.push(`💬 *Reply Affiliate* _(${modeNote})_:`);
-    lines.push(draft.affiliate_reply_text);
-  } else {
-    lines.push('_Tanpa link affiliate (murni edukasi/kurasi)._');
+    lines.push(`🔗 *Reply Link Shopee* _(${modeNote})_:`, draft.affiliate_reply_text);
   }
 
   return lines.join('\n').trim();
@@ -700,63 +871,42 @@ export async function sendDraftReviewInteractive(
   deps: { db: AppDatabase; gowa: GowaClient },
   chatId: string,
   draft: ThreadPost,
-  headerLabel = `🧵 Review Draft Threads #${draft.id}`
+  headerLabel = `🧵 Draft Threads #${draft.id}`
 ): Promise<string | undefined> {
   const { db, gowa } = deps;
   const product = draft.affiliate_product_id
     ? getAffiliateProductById(db, chatId, draft.affiliate_product_id)
     : undefined;
-  const previewBody = formatDraftPreviewBody(draft, product);
-  const body = `*${headerLabel}*\n\n${previewBody}`;
+  const body = `*${headerLabel}*\n\n${formatDraftPreviewBody(draft, product)}`;
 
   const approveId =
     draft.affiliate_reply_text && draft.auto_link_min_views > 0
       ? `threads:approve_auto:${draft.id}`
       : `threads:approve_now:${draft.id}`;
 
-  // ponytail: max 3 quick_reply buttons (<=20 chars) without header object so WA mobile renders reliably
   const buttons: InteractiveButton[] = [
     {
       name: 'quick_reply',
-      params: {
-        display_text: '✅ Approve',
-        id: approveId,
-      },
+      params: { display_text: '✅ Approve', id: approveId },
     },
     {
       name: 'quick_reply',
-      params: {
-        display_text: '✏️ Revisi',
-        id: `threads:revise:${draft.id}`,
-      },
+      params: { display_text: '✏️ Revisi', id: `threads:revise:${draft.id}` },
     },
     {
       name: 'quick_reply',
-      params: {
-        display_text: '❌ Reject',
-        id: `threads:reject:${draft.id}`,
-      },
+      params: { display_text: '❌ Reject', id: `threads:reject:${draft.id}` },
     },
   ];
 
-  const footer =
-    draft.affiliate_reply_text && draft.auto_link_min_views > 0
-      ? `Auto-link ≥${draft.auto_link_min_views} views | Langsung: /threads approve ${draft.id} now`
-      : 'Pilih aksi untuk draf Threads ini';
-
-  const fallbackText = [
-    body,
-    '',
-    `_Perintah manual:_ \`/threads approve ${draft.id}\` | \`/threads revisi ${draft.id} <catatan>\` | \`/threads reject ${draft.id}\``,
-  ].join('\n');
-
+  const fallbackText = `${body}\n\n_Manual:_ \`/threads approve ${draft.id}\` | \`/threads reject ${draft.id}\``;
   const sentId = await sendInteractiveWithFallback(
     db,
     gowa,
     {
       phone: chatId,
       body,
-      footer,
+      footer: 'Approve = tayang ke Threads',
       buttons,
     },
     fallbackText
@@ -769,25 +919,46 @@ export async function sendDraftReviewInteractive(
 }
 
 export async function sendThreadsHubInteractive(
-  deps: { db: AppDatabase; gowa: GowaClient },
+  deps: {
+    db: AppDatabase;
+    gowa: GowaClient;
+    scheduleHours?: number[];
+  },
   chatId: string
 ): Promise<string | undefined> {
   const { db, gowa } = deps;
-  const drafts = listThreadPosts(db, chatId, { status: 'draft', limit: 8 });
+  const drafts = listThreadPosts(db, chatId, { status: 'draft', limit: 5 });
   const published = listThreadPosts(db, chatId, { status: 'published', limit: 5 });
   const products = listAffiliateProducts(db, chatId);
   const sub = getSubscription(db, chatId);
+  const hoursStr = (deps.scheduleHours ?? [8, 13, 20])
+    .map((h) => `${String(h).padStart(2, '0')}:00`)
+    .join(', ');
+
+  const modeLabel =
+    sub.threads_mode === 'auto'
+      ? `🤖 *Full Auto-Post* (${hoursStr})`
+      : sub.threads_mode === 'review'
+        ? `📝 *Auto-Draft Review* (${hoursStr})`
+        : '❌ *Nonaktif* (`/threads auto`)';
 
   const body = [
-    '*🧵 Dashboard Threads Affiliate Curator*',
-    `• Draft menunggu review: *${drafts.length}*`,
-    `• Post sudah tayang: *${published.length}*`,
-    `• Produk affiliate aktif: *${products.length}*`,
-    `• Jadwal Auto-Curator harian: ${sub.threads_curator_enabled ? '✅ Aktif' : '❌ Nonaktif'} (\`/subscribe threads\`)`,
+    '*🛍️ Shopee Affiliate → Threads Autopilot*',
+    `• Stok produk Shopee: *${products.length} produk*`,
+    `• Post sudah tayang: *${published.length}*${drafts.length > 0 ? ` _(pending: ${drafts.length})_` : ''}`,
+    `• Jadwal otomatis: ${modeLabel}`,
+    '',
+    '_Tips cepat: Langsung paste link/share Shopee ke chat ini untuk otomatis simpan & buat post!_',
   ].join('\n');
 
-  // ponytail: use max 3 quick_reply buttons instead of single_select (single_select is dropped on non-WABA phones)
   const buttons: InteractiveButton[] = [
+    {
+      name: 'quick_reply',
+      params: {
+        display_text: '🚀 Post Otomatis 1x',
+        id: 'threads:menu:autopost',
+      },
+    },
     {
       name: 'quick_reply',
       params: {
@@ -795,39 +966,14 @@ export async function sendThreadsHubInteractive(
         id: 'threads:menu:curate',
       },
     },
-    drafts.length > 0
-      ? {
-          name: 'quick_reply',
-          params: {
-            display_text: `📝 Review #${drafts[0].id}`,
-            id: `threads:review:${drafts[0].id}`,
-          },
-        }
-      : {
-          name: 'quick_reply',
-          params: {
-            display_text: '📈 Post Tayang',
-            id: 'threads:menu:published',
-          },
-        },
     {
       name: 'quick_reply',
       params: {
-        display_text: '📦 Affiliate',
+        display_text: '📦 Stok Produk',
         id: 'threads:menu:affiliates',
       },
     },
   ];
-
-  const fallbackText = [
-    body,
-    '',
-    '*Perintah Cepat:*',
-    '• `/threads buat [topik]` — Buat draf kurasi baru',
-    '• `/threads draft` — Buka review draf terakhir',
-    '• `/threads insights [id]` — Cek performa post',
-    '• `/affiliate` — Kelola katalog link affiliate',
-  ].join('\n');
 
   return sendInteractiveWithFallback(
     db,
@@ -835,10 +981,10 @@ export async function sendThreadsHubInteractive(
     {
       phone: chatId,
       body,
-      footer: 'Tap tombol di bawah',
+      footer: 'Tap tombol aksi di bawah',
       buttons,
     },
-    fallbackText
+    body
   );
 }
 
@@ -847,23 +993,23 @@ export async function approveAndPublishDraft(
     db: AppDatabase;
     gowa: GowaClient;
     threads: ThreadsClient;
+    maxWaitMinutes?: number;
   },
   params: {
     chatId: string;
     draftId: number;
     immediateAffiliateLink: boolean;
+    headerPrefix?: string;
   }
 ): Promise<ThreadPost> {
   const { db, gowa, threads } = deps;
   const draft = getThreadPostById(db, params.chatId, params.draftId);
-  if (!draft) {
-    throw new Error(`Draft #${params.draftId} tidak ditemukan.`);
-  }
+  if (!draft) throw new Error(`Draft #${params.draftId} tidak ditemukan.`);
   if (draft.status === 'published') {
-    throw new Error(`Draft #${params.draftId} sudah pernah dipublish sebelumnya.`);
+    throw new Error(`Draft #${params.draftId} sudah dipublish sebelumnya.`);
   }
   if (draft.status === 'rejected') {
-    throw new Error(`Draft #${params.draftId} sudah dibatalkan/rejected.`);
+    throw new Error(`Draft #${params.draftId} sudah dibatalkan.`);
   }
 
   const chain = await threads.publishChain(draft.posts);
@@ -889,24 +1035,25 @@ export async function approveAndPublishDraft(
   });
 
   if (!published) {
-    throw new Error(`Gagal menyimpan status publish untuk Draft #${draft.id}.`);
+    throw new Error(`Gagal menyimpan status publish Draft #${draft.id}.`);
   }
 
+  const maxWait = deps.maxWaitMinutes ?? 30;
   const linkStatus = !published.affiliate_reply_text
-    ? '• Link Affiliate: _Tidak ada_'
+    ? '• Link Shopee: _Tidak ada_'
     : published.affiliate_reply_thread_id
-      ? '• Link Affiliate: *Sudah ikut tayang di reply*'
-      : `• Link Affiliate: *Menunggu ≥ ${published.auto_link_min_views} views* _(otomatis dicek tiap 15 menit)_`;
+      ? '• Link Shopee: ✅ *Sudah tayang di komentar*'
+      : `• Link Shopee: ⏳ *Auto-reply saat ≥${published.auto_link_min_views} views / ${maxWait} menit*`;
 
+  const title = params.headerPrefix ?? `✅ Tayang di Threads! (#${published.id})`;
   const bodyLines = [
-    `*✅ Tayang di Threads! (#${published.id})*`,
+    `*${title}*`,
     '',
-    `*Topik:* ${published.topic}`,
-    `• Jumlah utas tayang: *${chain.publishedIds.length} post*`,
+    `*Konten:* ${published.topic}`,
     linkStatus,
   ];
   if (published.permalink) {
-    bodyLines.push(`• Link: ${published.permalink}`);
+    bodyLines.push(`• Link Post: ${published.permalink}`);
   }
   const body = bodyLines.join('\n');
 
@@ -942,7 +1089,7 @@ export async function approveAndPublishDraft(
     {
       phone: params.chatId,
       body,
-      footer: 'Threads Affiliate Curator',
+      footer: 'Shopee Affiliate Autopilot',
       buttons,
     },
     body
@@ -952,11 +1099,7 @@ export async function approveAndPublishDraft(
 }
 
 export async function postPendingAffiliateLinkNow(
-  deps: {
-    db: AppDatabase;
-    gowa: GowaClient;
-    threads: ThreadsClient;
-  },
+  deps: { db: AppDatabase; gowa: GowaClient; threads: ThreadsClient },
   chatId: string,
   postId: number
 ): Promise<void> {
@@ -966,12 +1109,12 @@ export async function postPendingAffiliateLinkNow(
     throw new Error(`Post #${postId} belum tayang di Threads.`);
   }
   if (!post.affiliate_reply_text) {
-    throw new Error(`Post #${postId} tidak memiliki teks reply affiliate.`);
+    throw new Error(`Post #${postId} tidak memiliki link affiliate.`);
   }
   if (post.affiliate_reply_thread_id) {
     await gowa.sendMessage({
       phone: chatId,
-      message: `ℹ️ Link affiliate untuk Post #${postId} sudah pernah terkirim sebelumnya.`,
+      message: `ℹ️ Link Shopee untuk Post #${postId} sudah terkirim sebelumnya.`,
     });
     return;
   }
@@ -982,37 +1125,31 @@ export async function postPendingAffiliateLinkNow(
   });
   markThreadAffiliateReplyPosted(db, post.id, replyRes.id);
 
-  const buttons: InteractiveButton[] = [
-    {
-      name: 'quick_reply',
-      params: {
-        display_text: '📊 Cek Insights',
-        id: `threads:insights:${post.id}`,
-      },
-    },
-  ];
-
   const linkLine = post.permalink ? `\n\n🔗 ${post.permalink}` : '';
-  const body = `💬 *Reply Affiliate Terkirim!* (#${post.id})\n\n${post.affiliate_reply_text}${linkLine}`;
+  const body = `💬 *Link Shopee Terkirim di Komentar!* (#${post.id})\n\n${post.affiliate_reply_text}${linkLine}`;
   await sendInteractiveWithFallback(
     db,
     gowa,
     {
       phone: chatId,
       body,
-      footer: 'Threads Affiliate Curator',
-      buttons,
+      footer: 'Shopee Affiliate Autopilot',
+      buttons: [
+        {
+          name: 'quick_reply',
+          params: {
+            display_text: '📊 Cek Insights',
+            id: `threads:insights:${post.id}`,
+          },
+        },
+      ],
     },
     body
   );
 }
 
 export async function sendPostInsightsInteractive(
-  deps: {
-    db: AppDatabase;
-    gowa: GowaClient;
-    threads: ThreadsClient;
-  },
+  deps: { db: AppDatabase; gowa: GowaClient; threads: ThreadsClient },
   chatId: string,
   postId?: number
 ): Promise<void> {
@@ -1025,8 +1162,7 @@ export async function sendPostInsightsInteractive(
   if (!target || target.status !== 'published' || !target.root_thread_id) {
     await gowa.sendMessage({
       phone: chatId,
-      message:
-        'Belum ada post Threads yang tayang untuk dicek insights-nya. Buat draf dulu dengan `/threads buat`.',
+      message: 'Belum ada post Threads yang tayang untuk dicek insights-nya.',
     });
     return;
   }
@@ -1035,23 +1171,21 @@ export async function sendPostInsightsInteractive(
   updateThreadPostMetrics(db, target.id, metrics);
 
   const linkLine = !target.affiliate_reply_text
-    ? '• Affiliate Reply: _Tidak ada_'
+    ? '• Link Shopee: _Tidak ada_'
     : target.affiliate_reply_thread_id
-      ? '• Affiliate Reply: ✅ *Sudah tayang*'
-      : `• Affiliate Reply: ⏳ *Menunggu ${metrics.views}/${target.auto_link_min_views} views*`;
+      ? '• Link Shopee: ✅ *Sudah tayang*'
+      : `• Link Shopee: ⏳ *Menunggu (${metrics.views}/${target.auto_link_min_views} views)*`;
 
   const bodyLines = [
     `*📊 Insights Post #${target.id}*`,
-    `*Topik:* ${target.topic}`,
+    `*Konten:* ${target.topic}`,
     `• 👀 Views: *${metrics.views.toLocaleString('id-ID')}*`,
     `• ❤️ Likes: *${metrics.likes.toLocaleString('id-ID')}*`,
     `• 💬 Replies: *${metrics.replies.toLocaleString('id-ID')}*`,
     `• 🔁 Reposts: *${metrics.reposts.toLocaleString('id-ID')}*`,
     linkLine,
   ];
-  if (target.permalink) {
-    bodyLines.push(`• Link: ${target.permalink}`);
-  }
+  if (target.permalink) bodyLines.push(`• Link: ${target.permalink}`);
   const body = bodyLines.join('\n');
 
   const buttons: InteractiveButton[] = [
@@ -1079,7 +1213,7 @@ export async function sendPostInsightsInteractive(
     {
       phone: chatId,
       body,
-      footer: 'Threads Affiliate Curator',
+      footer: 'Shopee Affiliate Autopilot',
       buttons,
     },
     body
@@ -1091,42 +1225,84 @@ export function formatAffiliateProductsList(
 ): string {
   if (products.length === 0) {
     return [
-      '*📦 Katalog Produk Affiliate*',
+      '*📦 Stok Produk Shopee Affiliate*',
       '',
-      '_Belum ada produk affiliate yang disimpan._',
-      'Tambah lewat chat natural atau command:',
-      '`/affiliate tambah <Nama> | <Niche> | <URL> | <Keunggulan>`',
+      '_Belum ada produk tersimpan._',
+      'Cukup *paste teks/link Shopee* (`https://s.shopee.co.id/...`) langsung ke chat ini, atau simpan banyak stok dengan:',
+      '`/produk <nama & keunggulan> https://s.shopee.co.id/xxx`',
     ].join('\n');
   }
 
-  const lines = [`*📦 Katalog Produk Affiliate (${products.length})*`, ''];
+  const lines = [`*📦 Stok Produk Shopee Affiliate (${products.length})*`, ''];
   for (const p of products) {
-    lines.push(`*#${p.id} — ${p.name}* _(${p.niche})_`);
-    lines.push(`• Keunggulan: ${p.selling_points}`);
-    lines.push(`• Link: ${p.affiliate_url}`);
-    lines.push('');
+    lines.push(
+      `*#${p.id} — ${p.name}* _(diposting ${p.post_count ?? 0}x)_`,
+      `• Info: ${p.selling_points}`,
+      `• Link: ${p.affiliate_url}`,
+      ''
+    );
   }
-  lines.push('_Hapus produk: `/affiliate hapus <id>`_');
+  lines.push('_Hapus produk: `/produk hapus <id>`_');
   return lines.join('\n').trim();
 }
 
 export function formatPublishedThreadsSummary(posts: ThreadPost[]): string {
   if (posts.length === 0) {
-    return '_Belum ada post Threads yang dipublish dari chat ini._';
+    return '_Belum ada post Threads yang tayang dari chat ini._';
   }
   const lines = [`*📈 Post Threads Tayang Terbaru (${posts.length})*`, ''];
   for (const p of posts) {
     const linkBadge = !p.affiliate_reply_text
-      ? 'tanpa affiliate'
+      ? 'tanpa link'
       : p.affiliate_reply_thread_id
         ? '✅ link tayang'
-        : `⏳ auto ≥${p.auto_link_min_views} views`;
+        : '⏳ antre link';
     lines.push(
       `• *#${p.id}* — ${p.topic}\n  👀 ${p.views} views | ❤️ ${p.likes} likes | 💬 ${p.replies_count} replies _(${linkBadge})_`
     );
   }
-  lines.push('', '_Ketik `/threads insights <id>` untuk refresh metrik terbaru._');
   return lines.join('\n');
+}
+
+export async function generateAndAutoPublish(deps: {
+  db: AppDatabase;
+  gowa: GowaClient;
+  ai: GoogleGenAI;
+  threads: ThreadsClient;
+  model: string;
+  timeZone: string;
+  chatId: string;
+  topic?: string;
+  autoLinkMinViews?: number;
+  maxWaitMinutes?: number;
+  headerPrefix?: string;
+}): Promise<ThreadPost> {
+  const draft = await generateAndStoreCuratedDraft(
+    {
+      db: deps.db,
+      ai: deps.ai,
+      model: deps.model,
+      timeZone: deps.timeZone,
+      autoLinkMinViews: deps.autoLinkMinViews ?? 50,
+    },
+    { chatId: deps.chatId, topic: deps.topic }
+  );
+
+  return approveAndPublishDraft(
+    {
+      db: deps.db,
+      gowa: deps.gowa,
+      threads: deps.threads,
+      maxWaitMinutes: deps.maxWaitMinutes ?? 30,
+    },
+    {
+      chatId: deps.chatId,
+      draftId: draft.id,
+      immediateAffiliateLink: false,
+      headerPrefix:
+        deps.headerPrefix ?? `🤖 Autopilot Tayang di Threads! (#${draft.id})`,
+    }
+  );
 }
 
 export async function handleThreadsInteractiveSelection(
@@ -1150,9 +1326,7 @@ export async function handleThreadsInteractiveSelection(
   }
 
   const threads = deps.threads ?? createThreadsClientFromConfig(config);
-  const parts = selectedId.split(':');
-  const action = parts[1] ?? '';
-  const arg = parts[2] ?? '';
+  const [, action = '', arg = ''] = selectedId.split(':');
 
   const [, typing] = await Promise.all([
     gowa.markMessageAsRead(chatId, payload.id),
@@ -1161,12 +1335,16 @@ export async function handleThreadsInteractiveSelection(
 
   try {
     if (action === 'approve_auto' || action === 'approve_now') {
-      const draftId = Number.parseInt(arg, 10);
       await approveAndPublishDraft(
-        { db, gowa, threads },
+        {
+          db,
+          gowa,
+          threads,
+          maxWaitMinutes: config.threadsAutoLinkMaxWaitMinutes ?? 30,
+        },
         {
           chatId,
-          draftId,
+          draftId: Number.parseInt(arg, 10),
           immediateAffiliateLink: action === 'approve_now',
         }
       );
@@ -1179,7 +1357,7 @@ export async function handleThreadsInteractiveSelection(
       await gowa.sendMessage({
         phone: chatId,
         message: ok
-          ? `❌ Draft Threads #${draftId} ditolak dan dibatalkan.`
+          ? `❌ Draft Threads #${draftId} dibatalkan.`
           : `Draft #${draftId} sudah diproses atau tidak ditemukan.`,
       });
       return true;
@@ -1189,12 +1367,9 @@ export async function handleThreadsInteractiveSelection(
       const draftId = Number.parseInt(arg, 10);
       const ok = setThreadDraftAwaitingRevision(db, chatId, draftId, true);
       const promptMsg = ok
-        ? `✏️ *Mode Revisi Draft #${draftId}*\nBalas langsung dengan instruksi revisi (contoh: _"buat hook lebih nendang, pendekkan utas ke-2"_), atau ketik \`batal\`.`
-        : `Draft #${draftId} tidak ditemukan atau sudah dipublish.`;
-      const sent = await gowa.sendMessage({
-        phone: chatId,
-        message: promptMsg,
-      });
+        ? `✏️ *Mode Revisi Draft #${draftId}*\nBalas langsung dengan catatan revisi (contoh: _"bikin lebih singkat & santai"_), atau ketik \`batal\`.`
+        : `Draft #${draftId} tidak ditemukan atau sudah tayang.`;
+      const sent = await gowa.sendMessage({ phone: chatId, message: promptMsg });
       saveMessage(db, {
         chat_id: chatId,
         wa_message_id: sent.messageId ?? null,
@@ -1206,41 +1381,12 @@ export async function handleThreadsInteractiveSelection(
       return true;
     }
 
-    if (action === 'regen') {
-      const draftId = Number.parseInt(arg, 10);
-      const existing = getThreadPostById(db, chatId, draftId);
-      if (!existing || existing.status !== 'draft') {
-        await gowa.sendMessage({
-          phone: chatId,
-          message: `Draft #${draftId} tidak ditemukan atau sudah diproses.`,
-        });
-        return true;
-      }
-      const revised = await reviseAndStoreDraft(
-        { db, ai, model: config.geminiModel },
-        {
-          chatId,
-          draftId,
-          instruction:
-            'Tulis ulang dengan sudut pandang (angle) dan kalimat hook pembuka yang benar-benar baru dan segar, tetap ringkas dan menarik.',
-        }
-      );
-      await sendDraftReviewInteractive(
-        { db, gowa },
-        chatId,
-        revised,
-        `🔄 Draft Baru Threads #${revised.id}`
-      );
-      return true;
-    }
-
     if (action === 'review') {
-      const draftId = Number.parseInt(arg, 10);
-      const draft = getThreadPostById(db, chatId, draftId);
+      const draft = getThreadPostById(db, chatId, Number.parseInt(arg, 10));
       if (!draft || draft.status !== 'draft') {
         await gowa.sendMessage({
           phone: chatId,
-          message: `Draft #${draftId} tidak ditemukan atau sudah diproses.`,
+          message: 'Draft tidak ditemukan atau sudah diproses.',
         });
         return true;
       }
@@ -1259,38 +1405,51 @@ export async function handleThreadsInteractiveSelection(
     }
 
     if (action === 'post_link') {
-      const postId = Number.parseInt(arg, 10);
-      await postPendingAffiliateLinkNow({ db, gowa, threads }, chatId, postId);
+      await postPendingAffiliateLinkNow(
+        { db, gowa, threads },
+        chatId,
+        Number.parseInt(arg, 10)
+      );
       return true;
     }
 
     if (action === 'menu') {
-      if (arg === 'curate') {
+      if (arg === 'autopost') {
+        await generateAndAutoPublish({
+          db,
+          gowa,
+          ai,
+          threads,
+          model: config.geminiModel,
+          timeZone: config.timezone,
+          chatId,
+          autoLinkMinViews: config.threadsAutoLinkMinViews ?? 50,
+          maxWaitMinutes: config.threadsAutoLinkMaxWaitMinutes ?? 30,
+          headerPrefix: '🚀 Post Otomatis Tayang!',
+        });
+      } else if (arg === 'curate') {
         const draft = await generateAndStoreCuratedDraft(
           {
             db,
             ai,
             model: config.geminiModel,
             timeZone: config.timezone,
-            autoLinkMinViews: config.threadsAutoLinkMinViews ?? 100,
+            autoLinkMinViews: config.threadsAutoLinkMinViews ?? 50,
           },
           { chatId }
         );
         await sendDraftReviewInteractive({ db, gowa }, chatId, draft);
       } else if (arg === 'affiliates') {
-        const list = listAffiliateProducts(db, chatId);
         await gowa.sendMessage({
           phone: chatId,
-          message: formatAffiliateProductsList(list),
+          message: formatAffiliateProductsList(listAffiliateProducts(db, chatId)),
         });
       } else if (arg === 'published') {
-        const list = listThreadPosts(db, chatId, {
-          status: 'published',
-          limit: 8,
-        });
         await gowa.sendMessage({
           phone: chatId,
-          message: formatPublishedThreadsSummary(list),
+          message: formatPublishedThreadsSummary(
+            listThreadPosts(db, chatId, { status: 'published', limit: 8 })
+          ),
         });
       }
       return true;
@@ -1314,25 +1473,42 @@ export async function runAutoLinkInsightsTick(deps: {
   db: AppDatabase;
   gowa: GowaClient;
   threads: ThreadsClient;
+  maxWaitMinutes?: number;
+  nowMs?: number;
 }): Promise<{ checked: number; autoLinked: number }> {
   const { db, gowa, threads } = deps;
-  if (!threads.isConfigured()) {
-    return { checked: 0, autoLinked: 0 };
-  }
+  if (!threads.isConfigured()) return { checked: 0, autoLinked: 0 };
 
   const pending = listPublishedPostsPendingAutoLink(db);
-  if (pending.length === 0) {
-    return { checked: 0, autoLinked: 0 };
-  }
+  if (pending.length === 0) return { checked: 0, autoLinked: 0 };
 
+  const maxWaitMinutes = deps.maxWaitMinutes ?? 30;
+  const nowMs = deps.nowMs ?? Date.now();
   let autoLinked = 0;
+
   for (const post of pending) {
     if (!post.root_thread_id || !post.affiliate_reply_text) continue;
     try {
-      const metrics = await threads.getInsights(post.root_thread_id);
-      updateThreadPostMetrics(db, post.id, metrics);
+      let views = post.views;
+      try {
+        const metrics = await threads.getInsights(post.root_thread_id);
+        updateThreadPostMetrics(db, post.id, metrics);
+        views = metrics.views;
+      } catch (insErr) {
+        console.warn(
+          `[scheduler:threads] getInsights warning for post #${post.id}:`,
+          insErr
+        );
+      }
 
-      if (metrics.views >= post.auto_link_min_views) {
+      const publishedMs = post.published_at ? Date.parse(post.published_at) : nowMs;
+      const ageMinutes = Number.isFinite(publishedMs)
+        ? (nowMs - publishedMs) / 60_000
+        : 0;
+      const reachedViews = views >= post.auto_link_min_views;
+      const reachedMaxWait = maxWaitMinutes > 0 && ageMinutes >= maxWaitMinutes;
+
+      if (reachedViews || reachedMaxWait) {
         const replyRes = await threads.createAndPublishText({
           text: post.affiliate_reply_text,
           replyToId: post.last_thread_id || post.root_thread_id,
@@ -1340,26 +1516,16 @@ export async function runAutoLinkInsightsTick(deps: {
         markThreadAffiliateReplyPosted(db, post.id, replyRes.id);
         autoLinked += 1;
 
-        const buttons: InteractiveButton[] = [
-          {
-            name: 'quick_reply',
-            params: {
-              display_text: '📊 Cek Insights',
-              id: `threads:insights:${post.id}`,
-            },
-          },
-        ];
-
+        const reason = reachedViews
+          ? `${views.toLocaleString('id-ID')} views tercapai`
+          : `${Math.floor(ageMinutes)} menit tayang`;
         const bodyLines = [
-          `*💬 Auto-Link Affiliate Tayang! (#${post.id})*`,
-          `*Topik:* ${post.topic}`,
-          `• Views saat ini: *${metrics.views.toLocaleString('id-ID')}* _(target ≥ ${post.auto_link_min_views})_`,
-          `• Reply affiliate otomatis tayang:`,
+          `*💬 Auto-Link Shopee Tayang! (#${post.id})*`,
+          `• Pemicu: *${reason}*`,
+          `• Komentar:`,
           post.affiliate_reply_text,
         ];
-        if (post.permalink) {
-          bodyLines.push(`• Link: ${post.permalink}`);
-        }
+        if (post.permalink) bodyLines.push(`• Link: ${post.permalink}`);
         const body = bodyLines.join('\n');
 
         await sendInteractiveWithFallback(
@@ -1368,15 +1534,23 @@ export async function runAutoLinkInsightsTick(deps: {
           {
             phone: post.chat_id,
             body,
-            footer: 'Threads Affiliate Curator',
-            buttons,
+            footer: 'Shopee Affiliate Autopilot',
+            buttons: [
+              {
+                name: 'quick_reply',
+                params: {
+                  display_text: '📊 Cek Insights',
+                  id: `threads:insights:${post.id}`,
+                },
+              },
+            ],
           },
           body
         );
       }
     } catch (err) {
       console.error(
-        `[scheduler:threads] Auto-link check failed for post #${post.id}:`,
+        `[scheduler:threads] Auto-link failed for post #${post.id}:`,
         err
       );
     }
@@ -1389,32 +1563,52 @@ export async function runScheduledThreadsCuratorTick(deps: {
   db: AppDatabase;
   gowa: GowaClient;
   ai: GoogleGenAI;
+  threads?: ThreadsClient;
   model: string;
   timeZone: string;
   autoLinkMinViews?: number;
+  maxWaitMinutes?: number;
 }): Promise<number> {
-  const targets = listSubscribedChats(deps.db, 'threads');
+  const targets = listThreadsScheduledChats(deps.db);
   if (targets.length === 0) return 0;
 
-  let generated = 0;
-  for (const chatId of targets) {
+  let processed = 0;
+  for (const { chatId, mode } of targets) {
     try {
-      const draft = await generateAndStoreCuratedDraft(deps, { chatId });
-      await sendDraftReviewInteractive(
-        { db: deps.db, gowa: deps.gowa },
-        chatId,
-        draft,
-        `🧵 Draft Kurasi Harian #${draft.id}`
-      );
-      generated += 1;
+      const hasProducts = listAffiliateProducts(deps.db, chatId).length > 0;
+      const canAutoPublish =
+        mode === 'auto' && Boolean(deps.threads?.isConfigured()) && hasProducts;
+
+      if (canAutoPublish && deps.threads) {
+        await generateAndAutoPublish({
+          db: deps.db,
+          gowa: deps.gowa,
+          ai: deps.ai,
+          threads: deps.threads,
+          model: deps.model,
+          timeZone: deps.timeZone,
+          chatId,
+          autoLinkMinViews: deps.autoLinkMinViews ?? 50,
+          maxWaitMinutes: deps.maxWaitMinutes ?? 30,
+        });
+      } else {
+        const draft = await generateAndStoreCuratedDraft(deps, { chatId });
+        await sendDraftReviewInteractive(
+          { db: deps.db, gowa: deps.gowa },
+          chatId,
+          draft,
+          `🧵 Draft Jadwal Otomatis #${draft.id}`
+        );
+      }
+      processed += 1;
     } catch (err) {
       console.error(
-        `[scheduler:threads] Failed generating daily draft for ${chatId}:`,
+        `[scheduler:threads] Scheduled run failed for ${chatId} (mode=${mode}):`,
         err
       );
     }
   }
-  return generated;
+  return processed;
 }
 
 export { addAffiliateProduct };

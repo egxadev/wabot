@@ -23,6 +23,7 @@ export function initDatabase(dbPath: string): AppDatabase {
       finance_report_enabled INTEGER NOT NULL DEFAULT 0,
       bill_reminder_enabled INTEGER NOT NULL DEFAULT 1,
       threads_curator_enabled INTEGER NOT NULL DEFAULT 0,
+      threads_mode TEXT NOT NULL DEFAULT 'off',
       response_style TEXT NOT NULL DEFAULT 'kasual',
       updated_at TEXT NOT NULL
     );
@@ -199,9 +200,10 @@ export function initDatabase(dbPath: string): AppDatabase {
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       chat_id TEXT NOT NULL,
       name TEXT NOT NULL,
-      niche TEXT NOT NULL,
+      niche TEXT NOT NULL DEFAULT 'Shopee',
       affiliate_url TEXT NOT NULL,
       selling_points TEXT NOT NULL,
+      post_count INTEGER NOT NULL DEFAULT 0,
       last_curated_at TEXT,
       created_at TEXT NOT NULL
     );
@@ -250,6 +252,20 @@ export function initDatabase(dbPath: string): AppDatabase {
   if (!subColumns.some((col) => col.name === 'threads_curator_enabled')) {
     db.exec(
       `ALTER TABLE chat_subscriptions ADD COLUMN threads_curator_enabled INTEGER NOT NULL DEFAULT 0`
+    );
+  }
+  if (!subColumns.some((col) => col.name === 'threads_mode')) {
+    db.exec(
+      `ALTER TABLE chat_subscriptions ADD COLUMN threads_mode TEXT NOT NULL DEFAULT 'off'`
+    );
+  }
+
+  const prodColumns = db
+    .prepare(`PRAGMA table_info(affiliate_products)`)
+    .all() as Array<{ name: string }>;
+  if (!prodColumns.some((col) => col.name === 'post_count')) {
+    db.exec(
+      `ALTER TABLE affiliate_products ADD COLUMN post_count INTEGER NOT NULL DEFAULT 0`
     );
   }
 

@@ -7,6 +7,7 @@ export interface AffiliateProduct {
   niche: string;
   affiliate_url: string;
   selling_points: string;
+  post_count: number;
   last_curated_at: string | null;
   created_at: string;
 }
@@ -67,26 +68,42 @@ export function addAffiliateProduct(
   input: {
     chat_id: string;
     name: string;
-    niche: string;
+    niche?: string;
     affiliate_url: string;
     selling_points: string;
   }
 ): AffiliateProduct {
   const now = new Date().toISOString();
+  const cleanUrl = input.affiliate_url.trim();
+  const cleanName = input.name.trim();
+  const cleanNiche = (input.niche ?? 'Shopee').trim() || 'Shopee';
+  const cleanPoints = input.selling_points.trim() || cleanName;
+
+  // Upsert by (chat_id, affiliate_url) so pasting the same Shopee link never duplicates rows
+  const existing = db
+    .prepare(
+      `SELECT * FROM affiliate_products WHERE chat_id = ? AND affiliate_url = ? LIMIT 1`
+    )
+    .get(input.chat_id, cleanUrl) as AffiliateProduct | undefined;
+
+  if (existing) {
+    db.prepare(
+      `UPDATE affiliate_products
+       SET name = ?, niche = ?, selling_points = ?
+       WHERE id = ?`
+    ).run(cleanName, cleanNiche, cleanPoints, existing.id);
+    return db
+      .prepare(`SELECT * FROM affiliate_products WHERE id = ?`)
+      .get(existing.id) as AffiliateProduct;
+  }
+
   const info = db
     .prepare(
       `INSERT INTO affiliate_products
-        (chat_id, name, niche, affiliate_url, selling_points, last_curated_at, created_at)
-       VALUES (?, ?, ?, ?, ?, NULL, ?)`
+        (chat_id, name, niche, affiliate_url, selling_points, post_count, last_curated_at, created_at)
+       VALUES (?, ?, ?, ?, ?, 0, NULL, ?)`
     )
-    .run(
-      input.chat_id,
-      input.name.trim(),
-      input.niche.trim(),
-      input.affiliate_url.trim(),
-      input.selling_points.trim(),
-      now
-    );
+    .run(input.chat_id, cleanName, cleanNiche, cleanUrl, cleanPoints, now);
 
   return db
     .prepare(`SELECT * FROM affiliate_products WHERE id = ?`)
@@ -141,7 +158,9 @@ export function pickNextAffiliateProductForCuration(
 
 export function markAffiliateProductCurated(db: AppDatabase, id: number): void {
   db.prepare(
-    `UPDATE affiliate_products SET last_curated_at = ? WHERE id = ?`
+    `UPDATE affiliate_products
+     SET post_count = COALESCE(post_count, 0) + 1, last_curated_at = ?
+     WHERE id = ?`
   ).run(new Date().toISOString(), id);
 }
 

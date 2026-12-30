@@ -332,7 +332,7 @@ export function startScheduler(deps: SchedulerDependencies): {
     )
   );
 
-  // 6. Threads Auto-Link Affiliate Watcher (every 15 minutes; zero network calls if idle)
+  // 6. Threads Hybrid Auto-Link Affiliate Watcher (every 15 minutes; zero network calls if idle)
   const threadsClient = createThreadsClientFromConfig(config);
   let threadsAutoLinkRunning = false;
   tasks.push(
@@ -347,6 +347,7 @@ export function startScheduler(deps: SchedulerDependencies): {
               db,
               gowa,
               threads: threadsClient,
+              maxWaitMinutes: config.threadsAutoLinkMaxWaitMinutes ?? 30,
             });
             if (res.autoLinked > 0) {
               console.log(
@@ -362,30 +363,33 @@ export function startScheduler(deps: SchedulerDependencies): {
     )
   );
 
-  // 7. Daily Threads Affiliate Auto-Curator (checked hourly at THREADS_CURATOR_HOUR)
-  let lastCuratedDate = '';
+  // 7. Multi-Slot Threads Shopee Autopilot (runs at each hour in THREADS_SCHEDULE_HOURS, default 8,13,20)
+  const scheduleHours = new Set(config.threadsScheduleHours ?? [8, 13, 20]);
+  let lastRunSlotKey = '';
   tasks.push(
     cron.schedule(
       '0 * * * *',
       () => {
-        const curatorHour = config.threadsCuratorHour ?? 10;
-        if (getCurrentHour(config.timezone) !== curatorHour) return;
-        const today = getTodayDate(config.timezone);
-        if (lastCuratedDate === today) return;
-        lastCuratedDate = today;
+        const hour = getCurrentHour(config.timezone);
+        if (!scheduleHours.has(hour)) return;
+        const slotKey = `${getTodayDate(config.timezone)}:${hour}`;
+        if (lastRunSlotKey === slotKey) return;
+        lastRunSlotKey = slotKey;
 
         void (async () => {
           const count = await runScheduledThreadsCuratorTick({
             db,
             gowa,
             ai,
+            threads: threadsClient,
             model: config.geminiModel,
             timeZone: config.timezone,
-            autoLinkMinViews: config.threadsAutoLinkMinViews ?? 100,
+            autoLinkMinViews: config.threadsAutoLinkMinViews ?? 50,
+            maxWaitMinutes: config.threadsAutoLinkMaxWaitMinutes ?? 30,
           });
           if (count > 0) {
             console.log(
-              `[scheduler:threads] Sent ${count} daily curated draft(s) for interactive review`
+              `[scheduler:threads] Processed ${count} scheduled autopilot/review slot(s) (${slotKey})`
             );
           }
         })();
